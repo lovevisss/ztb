@@ -156,6 +156,47 @@ class LegacyHistoryTest extends TestCase
                 ->where('workflowNodes.1.person', $owner->name));
     }
 
+    public function test_detailed_legacy_decisions_replace_sparse_events_without_losing_repeated_attempts(): void
+    {
+        $owner = User::factory()->create(['school_account' => 'LEGACY-DETAIL']);
+        DB::table('legacy_procurement_records')->insert([
+            'source_table' => 'zcy_cgsq', 'source_id' => 'project-detail',
+            'application_source_id' => 'project-detail', 'creator_account' => $owner->school_account,
+            'user_id' => $owner->id, 'title' => '谈心谈话项目', 'details' => '{}',
+            'occurred_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('legacy_procurement_records')->insert([
+            'source_table' => 'zcy_progress_history', 'source_id' => 'sparse-event',
+            'application_source_id' => 'project-detail', 'title' => '办理记录',
+            'status' => '1', 'details' => '{}', 'occurred_at' => now(),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        foreach ([
+            ['a', 1, '申请人', '郑书益', '提交', null, '2026-06-29 12:02:41'],
+            ['b', 2, '使用部门领导审批', '许乐', '不通过', '不同意', '2026-07-03 08:46:51'],
+            ['c', 3, '申请人', '郑书益', '提交', null, '2026-07-03 09:05:29'],
+        ] as [$id, $order, $node, $person, $result, $opinion, $time]) {
+            DB::table('legacy_procurement_records')->insert([
+                'source_table' => 'lcgl_lzlsb', 'source_id' => $id,
+                'application_source_id' => 'project-detail', 'title' => $node,
+                'status' => $result, 'occurred_at' => $time,
+                'details' => json_encode(['jdmc' => $node, 'clr' => $person, 'czlx' => $result,
+                    'shyj' => $opinion, 'clsj' => $time, 'sxh' => $order], JSON_UNESCAPED_UNICODE),
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+
+        $this->actingAs($owner)->get(route('procurement.legacy-history.show', 'project-detail'))
+            ->assertInertia(fn ($page) => $page->component('procurement/LegacyDetail')
+                ->has('workflowNodes', 3)
+                ->where('workflowNodes.1.label', '使用部门领导审批')
+                ->where('workflowNodes.1.person', '许乐')
+                ->where('workflowNodes.1.result', '不通过')
+                ->where('workflowNodes.1.note', '不同意')
+                ->where('workflowNodes.1.time', '2026-07-03 08:46:51')
+                ->where('workflowNodes.2.result', '提交'));
+    }
+
     public function test_history_is_read_only_and_scoped_to_the_user_department(): void
     {
         $now = now();

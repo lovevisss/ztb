@@ -11,6 +11,7 @@ use App\Http\Controllers\LegacyAttachmentController;
 use App\Http\Controllers\LegacyProcurementController;
 use App\Http\Controllers\OperationRecordController;
 use App\Http\Controllers\ProcurementApplicationController;
+use App\Http\Controllers\ProcurementApprovalExportController;
 use App\Http\Controllers\ProcurementArchiveController;
 use App\Http\Controllers\ProcurementArchiveRuleController;
 use App\Http\Controllers\ProcurementAttachmentController;
@@ -110,6 +111,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('procurement/approvals/{step}/decision', [ApprovalController::class, 'decide'])->name('procurement.approvals.decide');
     Route::put('procurement/approvals/{step}/assignee', [ApprovalController::class, 'reassign'])->name('procurement.approvals.reassign');
     Route::get('procurement/applications/{application}', [ApprovalController::class, 'show'])->name('procurement.applications.show');
+    Route::get('procurement/applications/{application}/approval-export', ProcurementApprovalExportController::class)->name('procurement.applications.approval-export');
 });
 
 require __DIR__.'/settings.php';

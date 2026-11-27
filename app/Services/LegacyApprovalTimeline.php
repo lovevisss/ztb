@@ -12,6 +12,33 @@ class LegacyApprovalTimeline
      */
     public function nodes(object $project, Collection $records): array
     {
+        $detailed = $records->filter(fn ($record) => $record->source_table === 'lcgl_lzlsb');
+        if ($detailed->isNotEmpty()) {
+            return $detailed->sort(function ($left, $right) {
+                $a = $this->details($left->details);
+                $b = $this->details($right->details);
+
+                return ((int) ($a['sxh'] ?? 0) <=> (int) ($b['sxh'] ?? 0))
+                    ?: strcmp((string) $left->occurred_at, (string) $right->occurred_at);
+            })->values()->map(function ($record) {
+                $details = $this->details($record->details);
+                $result = $this->value($details['czlx'] ?? null) ?? $this->value($record->status) ?? '原系统未记录';
+
+                return [
+                    'key' => 'approval-'.$record->source_id,
+                    'label' => $this->value($details['jdmc'] ?? null) ?? $this->value($record->title) ?? '办理记录',
+                    'state' => Str::contains($result, ['不通过', '退回', '驳回']) ? 'stopped'
+                        : (Str::contains($result, ['通过', '提交', '完成']) ? 'done' : 'recorded'),
+                    'time' => $this->value($details['clsj'] ?? null) ?? $this->value($record->occurred_at),
+                    'timeLabel' => '处理时间',
+                    'person' => $this->value($details['clr'] ?? null) ?? '原系统未记录',
+                    'personLabel' => '处理人',
+                    'result' => $result,
+                    'note' => $this->value($details['shyj'] ?? null),
+                ];
+            })->all();
+        }
+
         $projectDetails = $this->details($project->details);
         $nodes = [];
         $submittedAt = $this->value($projectDetails['sbrq'] ?? null);

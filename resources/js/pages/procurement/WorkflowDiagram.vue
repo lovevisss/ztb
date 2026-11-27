@@ -11,10 +11,10 @@ type FlowNode = {
     note?: string | null;
 };
 
-defineProps<{ title: string; nodes: FlowNode[] }>();
+const props = withDefaults(defineProps<{ title: string; nodes: FlowNode[]; showSeconds?: boolean }>(), { showSeconds: false });
 
 function displayTime(value?: string | null) {
-    return value ? value.slice(0, 16).replace('T', ' ') : null;
+    return value ? value.slice(0, props.showSeconds ? 19 : 16).replace('T', ' ') : null;
 }
 </script>
 

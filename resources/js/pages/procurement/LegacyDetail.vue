@@ -102,10 +102,10 @@ const sections = computed(() =>
         }))
         .filter((group) => group.rows.length > 0),
 );
-const timeline = computed(() =>
-    props.records.filter((row) => row.source_table === 'zcy_progress_history'),
-);
-const hasMissingHandlers = computed(() => props.workflowNodes.some((node) => node.personLabel === '处理人' && node.person === '原系统未记录'));
+const timeline = computed(() => props.records.some((row) => row.source_table === 'lcgl_lzlsb')
+    ? [] : props.records.filter((row) => row.source_table === 'zcy_progress_history'));
+const hasMissingHandlers = computed(() => !props.records.some((row) => row.source_table === 'lcgl_lzlsb')
+    && props.workflowNodes.some((node) => node.personLabel === '处理人' && node.person === '原系统未记录'));
 const lineItems = computed(() => props.records.filter((row) => row.source_table === 'zcy_cgsq_qd'));
 const lineItemTotal = computed(() => lineItems.value.length && lineItems.value.every((row) => row.amount_cents !== null)
     ? lineItems.value.reduce((sum, row) => sum + (row.amount_cents ?? 0), 0) : null);
@@ -162,7 +162,7 @@ function itemField(row: RecordRow, keys: string[]) {
             <div v-if="hasMissingHandlers" class="mb-[var(--brand-space-16)] rounded-[var(--brand-radius-md)] border border-[var(--brand-warning)] bg-[var(--brand-soft)] p-[var(--brand-space-16)] text-sm text-[var(--brand-warning)]">
                 部分原系统办理记录没有保存处理人或节点说明，以下仅展示已导入的记录，不代表完整审批轨迹。
             </div>
-            <WorkflowDiagram title="原系统可用办理记录" :nodes="workflowNodes" />
+            <WorkflowDiagram :title="records.some((row) => row.source_table === 'lcgl_lzlsb') ? '原系统审批记录' : '原系统可用办理记录'" :nodes="workflowNodes" :show-seconds="true" />
         </div>
 
         <section
