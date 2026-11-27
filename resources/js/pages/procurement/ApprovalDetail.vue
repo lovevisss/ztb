@@ -315,14 +315,16 @@ const longFields = computed(() => [
                     {{ statusLabel[application.status] ?? application.status }}
                 </p>
             </div>
-            <p class="font-sans text-2xl text-[var(--brand-title)]">
-                ¥{{ (application.budget_cents / 100).toLocaleString('zh-CN') }}
-            </p>
+            <div class="flex flex-col items-start gap-[var(--brand-space-16)] sm:items-end">
+                <p class="font-sans text-2xl text-[var(--brand-title)]">
+                    ¥{{ (application.budget_cents / 100).toLocaleString('zh-CN') }}
+                </p>
+                <a v-if="['approved', 'executing', 'execution_completed', 'archived'].includes(application.status)"
+                    :href="`/procurement/applications/${application.id}/approval-export`"
+                    class="inline-flex min-h-10 items-center justify-center rounded-[var(--brand-radius-md)] border border-[var(--brand-border)] bg-[var(--brand-card)] px-[var(--brand-space-24)] text-sm font-semibold text-[var(--brand-primary)] hover:bg-[var(--brand-primary-light)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-primary)]"
+                >导出审批表 PDF</a>
+            </div>
         </header>
-
-        <div v-if="['approved', 'executing', 'execution_completed', 'archived'].includes(application.status)" class="mt-[var(--brand-space-16)] flex flex-wrap justify-end">
-            <a :href="`/procurement/applications/${application.id}/approval-export`" class="inline-flex min-h-10 items-center justify-center rounded-[var(--brand-radius-md)] border border-[var(--brand-border)] bg-[var(--brand-card)] px-[var(--brand-space-24)] text-sm font-semibold text-[var(--brand-primary)] hover:bg-[var(--brand-primary-light)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-primary)]">导出审批表 PDF</a>
-        </div>
 
         <section v-if="application.status === 'submitted' && application.applicant_id === currentUserId" class="mt-[var(--brand-space-24)] flex flex-wrap items-center justify-between gap-[var(--brand-space-16)] rounded-[var(--brand-radius-lg)] border border-[var(--brand-warning)] bg-[var(--brand-soft)] p-[var(--brand-space-24)]">
             <div><h2 class="text-lg font-semibold text-[var(--brand-title)]">需要修改申请？</h2><p class="mt-[var(--brand-space-8)] text-sm text-[var(--brand-body)]">撤回后当前审批停止，重新提交将从首环节重新审核。</p></div>
