@@ -36,12 +36,17 @@ const props = defineProps<{
     execution: Execution | null;
     attachments: Attachment[];
     canEdit: boolean;
+    missingArchiveMaterials: string[];
     registeredAt: string | null;
     suppliers: { id: number; name: string; contact_name: string; contact_phone: string }[];
 }>();
 
 const selfPurchase = computed(() => props.application.application_form === 'self_purchase');
-const headline = computed(() => selfPurchase.value ? '采购结果登记' : '采购执行登记');
+const headline = computed(() => '材料归档与结果登记');
+const archiveForm = useForm({ materials: '' });
+function archiveProject() {
+    archiveForm.post(`/procurement/applications/${props.application.id}/archive`);
+}
 const form = useForm({
     _method: 'put',
     intent: 'draft',
@@ -80,7 +85,7 @@ const kinds: Record<string, string> = {
     acceptance: '验收材料',
     invoice: '发票',
     other_execution: '其他材料',
-    purchase_process: '采购过程文件',
+    purchase_process: '采购过程文件（询价等材料）',
 };
 
 function chooseFile(
@@ -275,8 +280,8 @@ function save(intent: 'draft' | 'complete') {
                     <p
                         class="mt-[var(--brand-space-8)] text-xs text-[var(--brand-muted)]"
                     >
-                        <label v-if="selfPurchase" class="block text-sm text-[var(--brand-body)] sm:col-span-2">
-                            采购过程文件
+                        <label v-if="selfPurchase && canEdit" class="block text-sm text-[var(--brand-body)] sm:col-span-2">
+                            采购过程文件（询价等材料）
                             <input type="file" multiple class="mt-2 block w-full text-xs"
                                 accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg"
                                 @change="chooseDocuments($event, 'purchase_process_documents')" />
@@ -372,6 +377,15 @@ function save(intent: 'draft' | 'complete') {
                 <p class="mt-[var(--brand-space-16)] leading-7">
                     {{ selfPurchase ? '完成登记时须填写成交金额、成交供应商、成交日期和结果说明。归档前请按项目要求上传采购过程文件等材料。' : '执行中可分次保存。完成登记时须填写实际金额、供应商、完成日期和结果说明。' }}
                 </p>
+                <div class="mt-6 border-t border-[var(--brand-border)] pt-4">
+                    <h3>材料归档</h3>
+                    <p class="mt-2">审批通过和完成登记后仍需归档，归档后项目才办结。请先保存新上传的材料。</p>
+                    <p v-if="missingArchiveMaterials.length" class="mt-2 text-[var(--brand-warning)]">缺少必需材料：{{ missingArchiveMaterials.map(kind => kinds[kind] ?? kind).join('、') }}</p>
+                    <p v-else class="mt-2">当前配置要求的材料已齐全。</p>
+                    <p v-if="archiveForm.errors.materials" class="mt-2 text-[var(--brand-danger)]">{{ archiveForm.errors.materials }}</p>
+                    <el-button v-if="canEdit && application.status === 'execution_completed'" class="mt-4" type="primary" :disabled="missingArchiveMaterials.length > 0 || form.isDirty || form.processing" :loading="archiveForm.processing" @click="archiveProject">归档并办结项目</el-button>
+                    <p v-if="canEdit && application.status !== 'execution_completed'" class="mt-2">请先完成结果登记，再办理归档。</p>
+                </div>
                 <p class="mt-[var(--brand-space-16)] leading-7">
                     实际金额按执行结果记录，可与申请预算不同。上传的材料仅限有项目查看权限的人员下载。
                 </p>

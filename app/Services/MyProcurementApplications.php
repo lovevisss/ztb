@@ -11,8 +11,8 @@ class MyProcurementApplications
 {
     private const STATUS_LABELS = [
         'draft' => '草稿', 'returned' => '退回修改', 'withdrawn' => '已撤回待修改', 'submitted' => '审批中',
-        'rejected' => '已驳回', 'approved' => '审批通过', 'executing' => '执行中',
-        'execution_completed' => '执行已完成', 'archived' => '已归档',
+        'rejected' => '已驳回', 'approved' => '待结果登记', 'executing' => '待结果登记',
+        'execution_completed' => '待材料归档', 'archived' => '项目办结',
     ];
 
     /** @return Collection<int, array<string, mixed>> */
@@ -123,7 +123,7 @@ class MyProcurementApplications
         $eligible = $records->filter(fn (array $record) => $record['year'] !== null
             && $record['amount_cents'] !== null
             && ($record['source'] === '新系统'
-                ? $record['category'] !== '工程类' && in_array($record['status'], ['审批通过', '执行中', '执行已完成', '已归档'], true)
+                ? $record['category'] !== '工程类' && in_array($record['status'], ['审批通过', '待结果登记', '待材料归档', '项目办结'], true)
                 : $record['status'] === '审批通过'));
         $newIds = $eligible->where('source', '新系统')->pluck('id')->all();
         $legacyIds = $eligible->where('source', '旧系统')->pluck('source_id')->all();

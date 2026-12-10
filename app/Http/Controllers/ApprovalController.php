@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ApprovalStep;
 use App\Models\ProcurementApplication;
 use App\Services\ProcurementAccess;
+use App\Services\ProcurementArchiveMaterials;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -113,11 +114,8 @@ class ApprovalController extends Controller
             'canArchive' => $application->status === 'execution_completed' && $access->canExecute($request->user(), $application),
             'canEditExecution' => in_array($application->status, ['approved', 'executing', 'execution_completed'], true)
                 && $access->canExecute($request->user(), $application),
-            'missingArchiveMaterials' => $application->status === 'execution_completed'
-                ? array_values(array_diff(
-                    DB::table('procurement_archive_rules')->where('application_form', $application->application_form)->where('required', true)->pluck('kind')->all(),
-                    DB::table('procurement_attachments')->where('application_id', $application->id)->pluck('kind')->all(),
-                )) : [],
+            'missingArchiveMaterials' => app(ProcurementArchiveMaterials::class)->missing($application),
+            'archivedAt' => DB::table('procurement_archives')->where('application_id', $application->id)->value('archived_at'),
             'currentUserId' => $request->user()->id,
             'canManageApprovals' => $request->user()->hasAnyRole(['procurement_manager', 'system_admin']),
             'users' => $request->user()->hasAnyRole(['procurement_manager', 'system_admin'])

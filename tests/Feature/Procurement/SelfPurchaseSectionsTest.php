@@ -3,6 +3,7 @@
 namespace Tests\Feature\Procurement;
 
 use App\Models\User;
+use App\Services\ApprovalWorkflow;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -54,12 +55,12 @@ class SelfPurchaseSectionsTest extends TestCase
         return compact('department', 'responsible', 'applicant', 'head', 'responsibleHead', 'manager', 'finance', 'assetManager', 'assetHead', 'leader', 'indicator');
     }
 
-    private function draft(array $people, int $price, bool $furniture = false, bool $equipment = false, bool $hasResponsible = false): int
+    private function draft(array $people, int $price, bool $furniture = false, bool $equipment = false, bool $hasResponsible = false, ?string $reason = '用于教学'): int
     {
         $this->actingAs($people['applicant'])->post(route('procurement.applications.sections.create'), [
             'section' => 'basic', 'title' => '设备采购', 'category' => '货物类', 'contact_phone' => '12345678901',
             'purchase_method' => '询价', 'is_special_purchase' => false, 'is_non_expenditure' => false,
-            'has_usage_department' => false, 'procurement_requirements' => '用于教学',
+            'has_usage_department' => false, 'procurement_requirements' => null, 'reason' => $reason,
             'responsible_department_id' => $hasResponsible ? $people['responsible'] : $people['department'],
             'reason_category' => '原设备损坏或已无法满足现有需求，需重新采购',
             'has_furniture' => $furniture, 'has_equipment_asset' => $equipment,
@@ -159,5 +160,31 @@ class SelfPurchaseSectionsTest extends TestCase
         $this->actingAs($people['applicant'])->post(route('procurement.applications.sections.update', $id), [
             'section' => 'items', 'items' => [],
         ])->assertForbidden();
+    }
+
+    public function test_reason_is_required_only_on_submission_for_both_forms_and_requirements_are_optional(): void
+    {
+        $people = $this->setupPeople();
+        foreach (['self_purchase', 'central_tender'] as $form) {
+            $id = $this->draft($people, 10000, reason: null);
+            DB::table('procurement_applications')->where('id', $id)->update([
+                'application_form' => $form, 'reason' => null, 'procurement_requirements' => null,
+            ]);
+            if ($form === 'central_tender') {
+                DB::table('procurement_line_items')->where('application_id', $id)->update(['unit_price_cents' => 10_000_000, 'total_cents' => 10_000_000]);
+                DB::table('procurement_budget_allocations')->where('application_id', $id)->update(['amount_cents' => 10_000_000]);
+            }
+            $route = $form === 'self_purchase' ? 'procurement.applications.sections.submit' : 'procurement.tenders.sections.submit';
+            $this->actingAs($people['applicant'])->post(route($route, $id))->assertSessionHasErrors('reason');
+            $this->assertDatabaseHas('procurement_applications', ['id' => $id, 'status' => 'draft']);
+            DB::table('procurement_applications')->where('id', $id)->update(['reason' => '教学设备更新']);
+            $this->mock(ApprovalWorkflow::class, function ($mock) {
+                $mock->shouldReceive('start')->once()->andReturnUsing(function ($application) {
+                    $application->update(['status' => 'submitted']);
+                });
+            });
+            $this->actingAs($people['applicant'])->post(route($route, $id))->assertRedirect()->assertSessionHasNoErrors();
+            $this->assertDatabaseHas('procurement_applications', ['id' => $id, 'status' => 'submitted', 'procurement_requirements' => null]);
+        }
     }
 }

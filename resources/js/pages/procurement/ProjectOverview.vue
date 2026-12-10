@@ -49,8 +49,8 @@ function pageLabel(label: string): string {
 }
 const newStatus: Record<string, string> = {
     submitted: '审批中', returned: '退回修改', withdrawn: '已撤回待修改',
-    rejected: '已驳回', approved: '审批通过', executing: '执行中',
-    execution_completed: '执行已完成', archived: '已归档',
+    rejected: '已驳回', approved: '待结果登记', executing: '待结果登记',
+    execution_completed: '待材料归档', archived: '项目办结',
 };
 function statusLabel(project: Project): string {
     return project.source === 'new' ? newStatus[project.status ?? ''] ?? (project.status || '—') : project.status || '—';

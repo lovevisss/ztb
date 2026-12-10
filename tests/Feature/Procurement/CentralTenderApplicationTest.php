@@ -45,7 +45,7 @@ class CentralTenderApplicationTest extends TestCase
             'organization_form' => '学校统一组织',
             'purchase_method' => '公开招标',
             'responsible_department' => '教务处',
-            'procurement_requirements' => '建设两间智慧教室',
+            'reason' => '建设两间智慧教室', 'procurement_requirements' => null,
             'purchase_list' => '交互屏 2 台、录播设备 2 套',
             'technical_parameters' => '交互屏不低于 86 英寸',
             'service_requirements' => '三年质保',
@@ -79,7 +79,7 @@ class CentralTenderApplicationTest extends TestCase
             'intent' => 'submit', 'title' => '材料不足的项目', 'budget' => 100000,
         ])->assertSessionHasErrors([
             'project_leader', 'funding_source', 'organization_form', 'purchase_method',
-            'responsible_department', 'procurement_requirements', 'purchase_list',
+            'responsible_department', 'reason', 'purchase_list',
             'technical_parameters', 'service_requirements', 'acceptance_criteria',
             'budget_basis_note',
         ]);

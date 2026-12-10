@@ -87,10 +87,10 @@ const statusLabels: Record<string, string> = {
     submitted: '审批中',
     returned: '退回',
     rejected: '驳回',
-    approved: '审批通过',
-    executing: '执行中',
-    execution_completed: '待归档',
-    archived: '已归档',
+    approved: '待结果登记',
+    executing: '待结果登记',
+    execution_completed: '待材料归档',
+    archived: '项目办结',
 };
 const typeLabels: Record<string, string> = {
     self_purchase: '自行采购',
@@ -296,7 +296,7 @@ const rankingMax = computed(() =>
                         unit: '',
                     },
                     {
-                        label: '待归档',
+                        label: '待材料归档',
                         value: String(summary.pendingArchiveCount),
                         unit: '项',
                     },

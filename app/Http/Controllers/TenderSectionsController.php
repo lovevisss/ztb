@@ -128,7 +128,7 @@ class TenderSectionsController extends Controller
             $application = ProcurementApplication::query()->lockForUpdate()->findOrFail($application->id);
             $this->authorizeDraft($request, $application, $self);
             $errors = [];
-            foreach (['title', 'category', 'contact_phone', 'procurement_requirements'] as $field) {
+            foreach (['title', 'category', 'contact_phone', 'reason'] as $field) {
                 if (blank($application->{$field})) {
                     $errors[$field] = '请填写此项。';
                 }
@@ -141,9 +141,6 @@ class TenderSectionsController extends Controller
             if ($self) {
                 if (! in_array($application->reason_category, self::SELF_REASONS, true)) {
                     $errors['reason_category'] = '请选择采购理由。';
-                }
-                if ($application->reason_category === '上述都不是，请自行列明' && blank($application->reason)) {
-                    $errors['reason'] = '请填写具体采购理由。';
                 }
                 if ($application->responsible_department_id === null) {
                     $errors['responsible_department_id'] = '请选择经费归口部门。';
@@ -357,9 +354,6 @@ class TenderSectionsController extends Controller
             if (! app(SelfPurchaseDepartments::class)->validId((int) $data['responsible_department_id'])
                 && (int) $data['responsible_department_id'] !== (int) $request->user()->department_id) {
                 throw ValidationException::withMessages(['responsible_department_id' => '请选择列表中的经费归口部门。']);
-            }
-            if (($data['reason_category'] ?? null) === '上述都不是，请自行列明' && blank($data['reason'] ?? null)) {
-                throw ValidationException::withMessages(['reason' => '请填写具体采购理由。']);
             }
             $data['responsible_department'] = DB::table('departments')->where('id', $data['responsible_department_id'])->value('name');
             $data['is_fixed_asset'] = $data['has_furniture'] || $data['has_equipment_asset'];

@@ -82,7 +82,9 @@ const props = defineProps<{
         actual_amount_cents: number | null;
         supplier: string | null;
         status: string;
+        registered_at: string | null;
     } | null;
+    archivedAt: string | null;
     canArchive: boolean;
     canEditExecution: boolean;
     missingArchiveMaterials: string[];
@@ -191,9 +193,9 @@ const statusLabel: Record<string, string> = {
     queued: '待流转',
     pending: '待审批',
     approved: '已通过',
-    executing: '执行中',
-    execution_completed: '执行已完成',
-    archived: '已归档',
+    executing: '待结果登记',
+    execution_completed: '待材料归档',
+    archived: '项目办结',
     returned: '退回修改',
     withdrawn: '已撤回待修改',
     rejected: '已驳回',
@@ -211,6 +213,8 @@ const editHref = computed(() => ['returned', 'withdrawn'].includes(props.applica
 const latestReturn = computed(() => [...props.steps].reverse().find((step) => step.status === 'returned') ?? null);
 const flowRounds = computed(() => {
     const attempts = [...new Set(props.steps.map((step) => step.attempt))];
+    const postApproval = ['approved', 'executing', 'execution_completed', 'archived'].includes(props.application.status);
+    if (!attempts.length && postApproval) attempts.push(0);
     const submissions = props.events.filter((event) => ['submitted', 'resubmitted'].includes(event.event));
     if (!attempts.length) {
         return [{ attempt: 0, nodes: [{ key: 'draft', label: '待提交', state: 'active' as const, time: null, result: '尚未提交' }] }];
@@ -223,7 +227,7 @@ const flowRounds = computed(() => {
         const withdrawn = props.events.slice(submissionEventIndex + 1, nextSubmissionEventIndex < 0 ? undefined : nextSubmissionEventIndex)
             .find((event) => event.event === 'withdrawn');
         const last = steps.at(-1);
-        const complete = steps.length > 0 && steps.every((step) => step.status === 'approved');
+        const complete = (steps.length > 0 && steps.every((step) => step.status === 'approved')) || (!steps.length && postApproval);
         const nodes: FlowNode[] = [{
             key: `submit-${attempt}`, label: index ? '重新提交' : '提交', state: 'done',
             time: submissions[index]?.created_at ?? null, timeLabel: '提交时间',
@@ -237,11 +241,20 @@ const flowRounds = computed(() => {
             note: step.opinion,
         });
         nodes.push({
-            key: `end-${attempt}`, label: terminal ? statusLabel[terminal.status] ?? terminal.status : withdrawn ? '已撤回' : '完成',
+            key: `end-${attempt}`, label: terminal ? statusLabel[terminal.status] ?? terminal.status : withdrawn ? '已撤回' : '审批通过',
             state: terminal || withdrawn ? 'stopped' : complete ? 'done' : 'waiting',
             time: terminal?.acted_at ?? withdrawn?.created_at ?? (complete ? last?.acted_at : null),
             timeLabel: '结束时间',
         });
+        if (index === attempts.length - 1 && !terminal && !withdrawn) {
+            const registered = ['execution_completed', 'archived'].includes(props.application.status);
+            const archived = props.application.status === 'archived';
+            nodes.push(
+                { key: 'result-registration', label: '结果登记', state: registered ? 'done' : complete ? 'active' : 'waiting', time: registered ? props.execution?.registered_at ?? null : null, result: registered ? '登记完成' : '待结果登记' },
+                { key: 'material-archive', label: '材料归档', state: archived ? 'done' : registered ? 'active' : 'waiting', time: props.archivedAt, result: archived ? '材料已归档' : '待材料归档' },
+                { key: 'project-end', label: '项目办结', state: archived ? 'done' : 'waiting', time: props.archivedAt, result: archived ? '项目办结' : '尚未办结' },
+            );
+        }
         return { attempt, nodes };
     });
 });
@@ -312,7 +325,7 @@ const longFields = computed(() => [
                             : '部门自行采购'
                     }}
                     ·
-                    {{ statusLabel[application.status] ?? application.status }}
+                    {{ application.status === 'approved' ? '待结果登记' : statusLabel[application.status] ?? application.status }}
                 </p>
             </div>
             <div class="flex flex-col items-start gap-[var(--brand-space-16)] sm:items-end">
@@ -502,7 +515,7 @@ const longFields = computed(() => [
                     <Link
                         :href="`/procurement/applications/${application.id}/execution`"
                         class="mt-[var(--brand-space-16)] inline-block text-sm font-semibold text-[var(--brand-primary)] underline"
-                        >{{ application.application_form === 'self_purchase' ? (canEditExecution ? '登记采购结果' : '查看采购结果') : '查看执行登记' }} →</Link
+                        >{{ canEditExecution ? '办理结果登记与材料归档' : '查看登记与归档材料' }} →</Link
                     >
                     <div
                         v-if="

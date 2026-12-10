@@ -7,6 +7,7 @@ use App\Models\ProcurementAttachment;
 use App\Models\ProcurementExecution;
 use App\Models\ProcurementSupplier;
 use App\Services\ProcurementAccess;
+use App\Services\ProcurementArchiveMaterials;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -37,6 +38,7 @@ class ProcurementExecutionController extends Controller
                 ->whereIn('kind', ['contract', 'result_announcement', 'acceptance', 'invoice', 'other_execution', ...($self ? ['purchase_process'] : [])])
                 ->get(['id', 'kind', 'original_name', 'size', 'mime_type']),
             'canEdit' => $canEdit,
+            'missingArchiveMaterials' => app(ProcurementArchiveMaterials::class)->missing($application),
             'suppliers' => $self && $canEdit ? ProcurementSupplier::query()->where('is_active', true)
                 ->orderBy('name')->get(['id', 'name', 'contact_name', 'contact_phone']) : [],
         ]);

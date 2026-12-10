@@ -25,6 +25,16 @@ class ProcurementAccess
     }
 
     /** @return Builder<ProcurementApplication> */
+    public function executableQuery(User $user): Builder
+    {
+        return ProcurementApplication::query()->when(
+            ! $user->hasAnyRole(['procurement_manager', 'system_admin']),
+            fn (Builder $query) => $query->where(fn (Builder $scope) => $scope
+                ->where('applicant_id', $user->id)->orWhere('executor_id', $user->id)),
+        );
+    }
+
+    /** @return Builder<ProcurementApplication> */
     public function visibleHistoryQuery(User $user): Builder
     {
         $query = ProcurementApplication::query()->where('status', '!=', 'draft');

@@ -423,8 +423,8 @@ async function importItems(event: Event) {
                 </div></div>
                 <div class="form-group"><h3>采购要求与备注</h3><div class="space-y-5">
                     <label v-if="selfPurchase" class="block"><span class="label">采购理由 <span class="required">*</span></span><select v-model="basic.reason_category" class="field"><option value="">请选择</option><option>原采购（服务）合同到期，需重新采购</option><option>原设备损坏或已无法满足现有需求，需重新采购</option><option>因会议或活动（课题等）需要，申请采购（列明会议活动或课题名称及内容）</option><option>上述都不是，请自行列明</option></select><small class="error">{{ basic.errors.reason_category }}</small></label>
-                    <label v-if="selfPurchase" class="block"><span class="label">理由说明{{ basic.reason_category === '上述都不是，请自行列明' ? ' *' : '' }}</span><textarea v-model="basic.reason" class="field min-h-24" placeholder="说明具体背景与用途；选择“上述都不是”时必填" /><small class="error">{{ basic.errors.reason }}</small></label>
-                    <label class="block"><span class="label">采购要求（评标、供货、质保等） <span class="required">*</span></span><textarea v-model="basic.procurement_requirements" class="field min-h-36" rows="6" /><small class="error">{{ basic.errors.procurement_requirements }}</small></label>
+                    <label class="block"><span class="label">理由说明 <span class="required">*</span></span><textarea v-model="basic.reason" class="field min-h-24" placeholder="请说明具体采购背景与用途，正式提交时必填" /><small class="error">{{ basic.errors.reason }}</small></label>
+                    <label class="block"><span class="label">采购要求（评标、供货、质保等，选填）</span><textarea v-model="basic.procurement_requirements" class="field min-h-36" rows="6" /><small class="error">{{ basic.errors.procurement_requirements }}</small></label>
                     <label class="block"><span class="label">备注</span><textarea v-model="basic.remarks" class="field min-h-28" rows="4" /></label>
                 </div></div>
             </div>

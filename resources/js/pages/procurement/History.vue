@@ -47,10 +47,10 @@ const statusLabel: Record<string, string> = {
     submitted: '审批中',
     returned: '退回修改',
     rejected: '已驳回',
-    approved: '审批通过',
-    executing: '执行中',
-    execution_completed: '执行已完成',
-    archived: '已归档',
+    approved: '待结果登记',
+    executing: '待结果登记',
+    execution_completed: '待材料归档',
+    archived: '项目办结',
 };
 </script>
 
@@ -124,17 +124,17 @@ const statusLabel: Record<string, string> = {
                 clearable
                 aria-label="状态"
                 ><el-option label="审批中" value="submitted" /><el-option
-                    label="审批通过"
+                    label="待结果登记"
                     value="approved" /><el-option
                     label="退回修改"
                     value="returned" /><el-option
                     label="已驳回"
                     value="rejected" /><el-option
-                    label="执行中"
+                    label="待结果登记（登记中）"
                     value="executing" /><el-option
-                    label="执行已完成"
+                    label="待材料归档"
                     value="execution_completed" /><el-option
-                    label="已归档"
+                    label="项目办结"
                     value="archived"
             /></el-select>
             <el-button native-type="submit" type="primary">查询</el-button>

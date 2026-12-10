@@ -35,6 +35,8 @@ const props = defineProps<{
         pendingArchiveCount: number;
         averageApprovalHours: number | null;
     };
+    pendingWorkCount: number;
+    pendingProjects: { id: number; title: string | null; status: string }[];
     monthlyTrend: Trend[];
     purchaseTypes: PurchaseType[];
     recentProjects: Project[];
@@ -62,10 +64,10 @@ const statusNames: Record<string, string> = {
     submitted: '审批中',
     returned: '退回修改',
     rejected: '已驳回',
-    approved: '审批通过',
-    executing: '执行中',
-    execution_completed: '待归档',
-    archived: '已归档',
+    approved: '待结果登记',
+    executing: '待结果登记',
+    execution_completed: '待材料归档',
+    archived: '项目办结',
 };
 const statusTone: Record<string, string> = {
     submitted: 'warning',
@@ -90,12 +92,28 @@ const statusTone: Record<string, string> = {
                     查看权限范围内的采购项目、预算与执行情况。
                 </p>
             </div>
-            <Link
-                href="/procurement/applications/create"
-                class="admin-button admin-button-primary"
-                >新建申请 <IconArrowUpRight
-            /></Link>
+            <div class="flex flex-wrap gap-4">
+                <Link href="/procurement/applications/create" class="admin-button admin-button-primary">部门自行采购申请 <IconArrowUpRight /></Link>
+                <Link href="/procurement/tenders/create" class="admin-button admin-button-primary">学院统一采购申请 <IconArrowUpRight /></Link>
+            </div>
         </header>
+
+        <section class="admin-card p-6" aria-label="材料归档与结果登记待办">
+            <div class="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                    <h2>材料归档与结果登记 <span class="ml-2 text-sm text-[var(--brand-warning)]">{{ pendingWorkCount }} 项待办</span></h2>
+                    <p class="admin-description">审批通过后，还须登记成交结果并上传询价、合同等材料。归档后项目才办结。</p>
+                </div>
+                <Link href="/procurement/pending-work" class="admin-button admin-button-primary">办理待办 <IconArrowUpRight /></Link>
+            </div>
+            <ul v-if="pendingProjects.length" class="mt-6 divide-y divide-[var(--brand-border)] border-t border-[var(--brand-border)]">
+                <li v-for="project in pendingProjects" :key="project.id" class="flex flex-wrap items-center justify-between gap-4 py-4 last:pb-0">
+                    <span class="min-w-0 flex-1 basis-64 break-words text-sm">{{ project.title ?? '未命名项目' }}</span>
+                    <Link :href="`/procurement/applications/${project.id}/execution`" class="text-sm font-semibold text-[var(--brand-primary)] hover:underline">{{ project.status === 'execution_completed' ? '待材料归档' : '待结果登记' }} →</Link>
+                </li>
+            </ul>
+            <p v-else class="admin-muted mt-4">暂无待登记或待归档项目。</p>
+        </section>
 
         <!-- Summary cards -->
         <section class="admin-metrics" aria-label="采购概况">
@@ -115,11 +133,11 @@ const statusTone: Record<string, string> = {
             </article>
             <article class="admin-card admin-metric">
                 <span class="admin-metric-icon"><IconArchive /></span
-                ><span class="admin-muted">待归档</span
+                ><span class="admin-muted">待材料归档</span
                 ><strong>{{
                     summary.pendingArchiveCount.toLocaleString('zh-CN')
                 }}</strong
-                ><span class="admin-metric-note">执行完成待归档</span>
+                ><span class="admin-metric-note">结果登记完成待材料归档</span>
             </article>
             <article class="admin-card admin-metric">
                 <span class="admin-metric-icon"><IconClockHour4 /></span

@@ -84,7 +84,7 @@ class TenderSectionsTest extends TestCase
             'section' => 'basic', 'title' => '设备采购', 'category' => '货物类',
             'contact_phone' => '12345678901', 'is_special_purchase' => false,
             'is_non_expenditure' => false, 'has_usage_department' => false,
-            'procurement_requirements' => '购置设备',
+            'reason' => '购置设备', 'procurement_requirements' => null,
         ])->assertRedirect()->assertSessionHas('status', '基本信息已保存');
         $first = DB::table('procurement_applications')->first();
         $this->assertSame('CGSQ-'.now()->format('Ymd').'-0001', $first->project_number);
@@ -269,7 +269,7 @@ class TenderSectionsTest extends TestCase
         $this->actingAs($applicant)->post(route('procurement.tenders.sections.create'), [
             'section' => 'basic', 'title' => '设备采购', 'category' => '货物类', 'contact_phone' => '12345678901',
             'is_special_purchase' => false, 'is_non_expenditure' => false, 'has_usage_department' => true,
-            'usage_department_id' => $usageHead->department_id, 'procurement_requirements' => '购置设备',
+            'usage_department_id' => $usageHead->department_id, 'reason' => '购置设备', 'procurement_requirements' => null,
         ])->assertRedirect();
         $id = DB::table('procurement_applications')->value('id');
         $this->actingAs($applicant)->post(route('procurement.tenders.sections.update', $id), [
@@ -324,7 +324,7 @@ class TenderSectionsTest extends TestCase
         $this->actingAs($applicant)->post(route('procurement.tenders.sections.create'), [
             'section' => 'basic', 'title' => '设备采购', 'category' => '货物类', 'contact_phone' => '12345678901',
             'is_special_purchase' => false, 'is_non_expenditure' => false, 'has_usage_department' => true,
-            'usage_department_id' => $usageDepartment->department_id, 'procurement_requirements' => '购置设备',
+            'usage_department_id' => $usageDepartment->department_id, 'reason' => '购置设备', 'procurement_requirements' => null,
         ])->assertRedirect();
         $id = DB::table('procurement_applications')->value('id');
         $this->actingAs($applicant)->post(route('procurement.tenders.sections.update', $id), [
@@ -373,7 +373,7 @@ class TenderSectionsTest extends TestCase
         }
         $this->actingAs($applicant)->post(route('procurement.tenders.sections.create'), [
             'section' => 'basic', 'title' => '教学楼装修', 'category' => '工程类',
-            'contact_phone' => '13800138000', 'procurement_requirements' => '装修教学楼',
+            'contact_phone' => '13800138000', 'reason' => '装修教学楼', 'procurement_requirements' => null,
             'is_special_purchase' => false, 'is_non_expenditure' => false, 'has_usage_department' => false,
         ])->assertRedirect();
         $id = DB::table('procurement_applications')->value('id');
