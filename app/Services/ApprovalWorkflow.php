@@ -166,20 +166,25 @@ class ApprovalWorkflow
     {
         $steps = [['role_code' => 'department_head', 'assignee_id' => $this->departmentHead($application->department_id, '申请部门')]];
         $responsible = $application->responsible_department_id ?? $application->department_id;
-        if ($responsible !== $application->department_id) {
+        $assetResponsible = $responsible !== $application->department_id
+            && app(SelfPurchaseDepartments::class)->isAssetDepartment($responsible);
+        if ($responsible !== $application->department_id && ! $assetResponsible) {
             $steps[] = ['role_code' => 'responsible_department', 'assignee_id' => $this->departmentHead($responsible, '归口部门')];
         }
-        if ($application->has_furniture || $application->has_equipment_asset) {
+        // Asset-department routing and furniture/equipment routing share the same two reviewers.
+        if ($assetResponsible || $application->has_furniture || $application->has_equipment_asset) {
             $steps[] = ['role_code' => 'asset_manager', 'assignee_id' => $this->configuredRoleUser('asset_manager', $templateId)];
             $steps[] = ['role_code' => 'asset_head', 'assignee_id' => $this->configuredRoleUser('asset_head', $templateId)];
         }
         $steps[] = ['role_code' => 'procurement_manager', 'assignee_id' => $this->configuredRoleUser('procurement_manager', $templateId)];
         $steps[] = ['role_code' => 'finance', 'assignee_id' => $this->configuredRoleUser('finance', $templateId)];
-        $mapping = DB::table('procurement_department_approvers')->where('department_id', $application->department_id)->first();
-        if ($mapping === null || ! DB::table('users')->where('id', $mapping->supervising_leader_id)->where('is_active', true)->exists()) {
-            throw ValidationException::withMessages(['approvers' => '申请部门尚未配置有效的经费分管院领导。']);
+        if ($application->budget_cents > ProcurementThreshold::SELF_LEADER_CENTS) {
+            $mapping = DB::table('procurement_department_approvers')->where('department_id', $application->department_id)->first();
+            if ($mapping === null || ! DB::table('users')->where('id', $mapping->supervising_leader_id)->where('is_active', true)->exists()) {
+                throw ValidationException::withMessages(['approvers' => '申请部门尚未配置有效的经费分管院领导。']);
+            }
+            $steps[] = ['role_code' => 'supervising_leader', 'assignee_id' => (int) $mapping->supervising_leader_id];
         }
-        $steps[] = ['role_code' => 'supervising_leader', 'assignee_id' => (int) $mapping->supervising_leader_id];
 
         return $steps;
     }

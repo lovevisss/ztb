@@ -226,7 +226,7 @@ function confirmItem() {
     if (!item.name.trim() || [...item.name].length > 255) errors.name = '请输入货物名称，最多255个字符。';
     if (String(item.quantity) === '' || invalidQuantity(item.quantity)) errors.quantity = '数量必须大于零，最多保留三位小数。';
     if (String(item.unit_price) === '' || invalidMoney(item.unit_price)) errors.unit_price = '单价必须为非负金额，最多保留两位小数。';
-    if ([...item.unit].length > 50) errors.unit = '单位最多50个字符。';
+    if ([...item.unit].length > 50) errors.unit = '计量单位最多50个字符。';
     itemDraftErrors.value = errors;
     if (Object.keys(errors).length) return;
     const value = { ...item, name: item.name.trim(), quantity: Number(item.quantity), unit_price: Number(item.unit_price) };
@@ -464,7 +464,7 @@ async function importItems(event: Event) {
             <div class="overflow-x-auto rounded-[var(--brand-radius-md)] border border-[var(--brand-border)]">
                 <table class="w-full min-w-[1000px] table-fixed text-left text-sm text-[var(--brand-body)]">
                     <thead class="bg-[var(--brand-soft)] text-xs text-[var(--brand-muted)]"><tr>
-                        <th class="w-14 p-3">序号</th><th class="w-44 p-3">货物名称</th><th class="w-48 p-3">技术参数</th><th class="w-20 p-3 text-right">数量</th><th class="w-28 p-3 text-right">单价（元）</th><th class="w-16 p-3">单位</th><th class="w-28 p-3 text-right">总价（元）</th><th class="w-40 p-3">备注</th><th class="w-28 p-3">操作</th>
+                        <th class="w-14 p-3">序号</th><th class="w-44 p-3">货物名称</th><th class="w-48 p-3">技术参数</th><th class="w-20 p-3 text-right">数量</th><th class="w-28 p-3 text-right">单价（元）</th><th class="w-24 p-3">计量单位</th><th class="w-28 p-3 text-right">总价（元）</th><th class="w-40 p-3">备注</th><th class="w-28 p-3">操作</th>
                     </tr></thead>
                     <tbody class="divide-y divide-[var(--brand-border)]">
                         <tr v-for="(item, index) in itemForm.items" :key="index" class="hover:bg-[var(--brand-primary-light)]">
@@ -493,7 +493,7 @@ async function importItems(event: Event) {
                         <label class="sm:col-span-2"><span class="label">技术参数、配置/主要配置</span><textarea v-model="itemDraft.specification" class="field min-h-24" rows="3" /></label>
                         <label><span class="label">数量 <span class="required">*</span></span><input v-model.number="itemDraft.quantity" class="field" type="number" min="0.001" step="0.001" :aria-invalid="!!itemDraftErrors.quantity" /><small class="field-hint">最多保留三位小数</small><small v-if="itemDraftErrors.quantity" role="alert" class="error">{{ itemDraftErrors.quantity }}</small></label>
                         <label><span class="label">单价（元） <span class="required">*</span></span><input v-model.number="itemDraft.unit_price" class="field" type="number" min="0" step="0.01" inputmode="decimal" :aria-invalid="!!itemDraftErrors.unit_price" /><small v-if="itemDraftErrors.unit_price" role="alert" class="error">{{ itemDraftErrors.unit_price }}</small></label>
-                        <label><span class="label">单位</span><input v-model="itemDraft.unit" class="field" maxlength="50" /><small v-if="itemDraftErrors.unit" role="alert" class="error">{{ itemDraftErrors.unit }}</small></label>
+                        <label><span class="label">计量单位</span><input v-model="itemDraft.unit" class="field" maxlength="50" /><small v-if="itemDraftErrors.unit" role="alert" class="error">{{ itemDraftErrors.unit }}</small></label>
                         <div class="self-end pb-2 text-sm font-semibold">总价：¥{{ money(Math.round(Number(itemDraft.unit_price || 0) * 100 * Number(itemDraft.quantity || 0)) / 100) }}</div>
                         <label class="sm:col-span-2"><span class="label">备注</span><textarea v-model="itemDraft.remarks" class="field min-h-20" rows="2" /></label>
                         <div class="flex flex-wrap justify-end gap-3 border-t border-[var(--brand-border)] pt-4 sm:col-span-2">
@@ -508,7 +508,7 @@ async function importItems(event: Event) {
             <p v-if="saveFeedback.items.state !== 'idle'" role="status" aria-live="polite" class="mt-3 text-center text-sm" :class="saveFeedback.items.state === 'error' ? 'text-[var(--brand-danger)]' : saveFeedback.items.state === 'saved' ? 'text-[var(--brand-success)]' : 'text-[var(--brand-muted)]'">{{ saveFeedback.items.message }}<span v-if="saveFeedback.items.time"> · {{ saveFeedback.items.time }}</span></p>
             <div class="mt-8 border-t border-[var(--brand-border)] pt-6">
                 <h3 class="mb-3 font-semibold">我的物资库</h3>
-                <div class="grid gap-3 md:grid-cols-3"><input v-model="catalogForm.name" class="field" placeholder="商品名称" /><input v-model="catalogForm.specification" class="field" placeholder="技术参数" /><input v-model="catalogForm.unit" class="field" placeholder="单位" /><input v-model.number="catalogForm.unit_price" class="field" type="number" min="0" step="0.01" placeholder="单价" /><input v-model="catalogForm.remarks" class="field" placeholder="备注" /><button type="button" class="action" @click="addCatalog">{{ editingCatalogId ? '更新个人物资' : '保存到我的物资库' }}</button></div>
+                <div class="grid gap-3 md:grid-cols-3"><input v-model="catalogForm.name" class="field" placeholder="商品名称" /><input v-model="catalogForm.specification" class="field" placeholder="技术参数" /><input v-model="catalogForm.unit" class="field" placeholder="计量单位" /><input v-model.number="catalogForm.unit_price" class="field" type="number" min="0" step="0.01" placeholder="单价" /><input v-model="catalogForm.remarks" class="field" placeholder="备注" /><button type="button" class="action" @click="addCatalog">{{ editingCatalogId ? '更新个人物资' : '保存到我的物资库' }}</button></div>
                 <p class="error">{{ catalogForm.errors.name }} {{ catalogForm.errors.unit_price }}</p>
                 <ul class="mt-4 space-y-2 text-sm"><li v-for="item in catalog" :key="item.id" class="flex justify-between border-b border-[var(--brand-border)] py-2"><span>{{ item.name }} · {{ item.specification }} · ¥{{ money(item.unit_price_cents / 100) }}</span><span class="flex gap-3"><button type="button" class="text-[var(--brand-primary)]" @click="editCatalog(item)">编辑</button><button type="button" class="text-[var(--brand-danger)]" @click="removeCatalog(item.id)">删除</button></span></li></ul>
             </div>

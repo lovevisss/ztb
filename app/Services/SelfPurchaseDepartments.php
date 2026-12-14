@@ -27,6 +27,11 @@ class SelfPurchaseDepartments
         ])->values()->all();
     }
 
+    public function isAssetDepartment(int $id): bool
+    {
+        return DB::table('departments')->where('id', $id)->where('name', self::NAMES['资产管理部'])->exists();
+    }
+
     public function validId(int $id): bool
     {
         return DB::table('departments')->where('id', $id)->whereIn('name', array_values(self::NAMES))->exists();
