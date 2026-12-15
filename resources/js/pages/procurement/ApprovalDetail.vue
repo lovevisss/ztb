@@ -57,7 +57,7 @@ type Event = {
     created_at: string;
     actor_name: string | null;
 };
-type Attachment = { id: number; kind: string; original_name: string; mime_type: string | null };
+type Attachment = { uploader_name: string; created_at: string | null; id: number; kind: string; original_name: string; mime_type: string | null };
 type Engineering = { project_name: string | null; construction_content: string | null; project_overview: string | null; schedule_requirements: string | null; estimated_cost_cents: number | null };
 type User = { id: number; name: string };
 
@@ -93,7 +93,7 @@ const props = defineProps<{
     users: User[];
     workflowReturnUrl: string | null;
 }>();
-const decision = useForm({ action: 'approve', opinion: '' });
+const decision = useForm({ action: 'approve', opinion: '', single_source_basis: null as File | null });
 type AssigneeSuggestion = { value: string; id: number };
 const selectedAssignees = reactive<Record<number, number | null>>(Object.fromEntries(
     props.steps.filter((step) => ['pending', 'queued'].includes(step.status)).map((step) => [step.id, step.assignee_id]),
@@ -117,8 +117,8 @@ function withdraw() {
 
 function decide(stepId: number, action: 'approve' | 'return' | 'reject') {
     decision.action = action;
-    decision.post(`/procurement/approvals/${stepId}/decision`, {
-        onSuccess: () => decision.reset('opinion'),
+    decision.transform(data => ({ ...data, single_source_basis: action === 'approve' ? data.single_source_basis : null })).post(`/procurement/approvals/${stepId}/decision`, {
+        onSuccess: () => decision.reset('opinion', 'single_source_basis'),
     });
 }
 
@@ -168,6 +168,8 @@ const archiveKindLabel: Record<string, string> = {
     other_execution: '其他材料',
 };
 const attachmentKindLabel: Record<string, string> = {
+    single_source_basis: '单一来源采购依据',
+    meeting_notice: '党政联席会抄告单',
     engineering_bill: '工程清单', demand_document: '采购需求',
     budget_basis_document: '预算依据', other: '其他附件',
     ...archiveKindLabel,
@@ -379,7 +381,7 @@ const longFields = computed(() => [
                     <h2 class="border-b border-[var(--brand-border)] pb-[var(--brand-space-16)] text-xl font-semibold text-[var(--brand-title)]">申请材料</h2>
                     <ul v-if="visibleAttachments.length" class="mt-[var(--brand-space-16)] divide-y divide-[var(--brand-border)]">
                         <li v-for="file in visibleAttachments" :key="file.id" class="flex flex-wrap items-center justify-between gap-[var(--brand-space-16)] py-[var(--brand-space-16)] text-sm">
-                            <span class="min-w-0 break-all text-[var(--brand-body)]"><span class="mr-3 text-[var(--brand-muted)]">{{ attachmentKindLabel[file.kind] ?? file.kind }}</span>{{ file.original_name }}</span>
+                            <span class="min-w-0 break-all text-[var(--brand-body)]"><span class="mr-3 text-[var(--brand-muted)]">{{ attachmentKindLabel[file.kind] ?? file.kind }}</span>{{ file.original_name }}<small class="mt-1 block text-xs text-[var(--brand-muted)]">{{ file.uploader_name }} · {{ file.created_at?.slice(0, 16) }}</small></span>
                             <span class="flex shrink-0 items-center gap-[var(--brand-space-16)]">
                                 <a v-if="canPreviewAttachment(file.mime_type)" :href="`/procurement/attachments/${file.id}/preview`" target="_blank" rel="noopener noreferrer" class="font-medium text-[var(--brand-primary)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-primary)]">预览</a>
                                 <a :href="`/procurement/attachments/${file.id}/download`" class="font-medium text-[var(--brand-primary)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-primary)]">下载</a>
@@ -624,6 +626,14 @@ const longFields = computed(() => [
                     <h2 class="font-sans text-xl text-[var(--brand-title)]">
                         填写审批意见
                     </h2>
+                    <div v-if="application.purchase_method === '单一来源' && step.role_code === 'procurement_manager'" class="mt-4 space-y-2 text-sm">
+                        <label class="block font-semibold">单一来源采购依据 <span class="text-[var(--brand-danger)]">*</span>
+                            <input type="file" class="mt-2 block w-full min-w-0 text-xs" accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg" :disabled="decision.processing" @change="decision.single_source_basis = ($event.target as HTMLInputElement).files?.[0] ?? null" />
+                        </label>
+                        <p>请上传单一来源论证材料或采购制度依据截图。通过时必传，退回和驳回时不上传。</p>
+                        <p class="text-xs text-[var(--brand-muted)]">支持 PDF、Word、Excel 和 PNG/JPG 图片，单个文件不超过 20 MB。</p>
+                        <p v-if="decision.errors.single_source_basis" role="alert" class="text-[var(--brand-danger)]">{{ decision.errors.single_source_basis }}</p>
+                    </div>
                     <el-input
                         v-model="decision.opinion"
                         class="mt-[var(--brand-space-16)]"

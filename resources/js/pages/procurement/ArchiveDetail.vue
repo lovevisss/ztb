@@ -16,7 +16,7 @@ type Step = {
     status: string;
     opinion: string | null;
 };
-type Attachment = {
+type Attachment = { uploader_name: string; created_at: string | null;
     id: number;
     kind: string;
     original_name: string;
@@ -54,6 +54,8 @@ defineProps<{
     attachments: Attachment[];
 }>();
 const kindLabels: Record<string, string> = {
+    single_source_basis: '单一来源采购依据',
+    meeting_notice: '党政联席会抄告单',
     contract: '采购合同',
     result_announcement: '结果公告',
     acceptance: '验收材料',
@@ -204,7 +206,7 @@ const kindLabels: Record<string, string> = {
                             kindLabels[file.kind] ?? file.kind
                         }}</span>
                         <span class="flex flex-wrap items-center gap-[var(--brand-space-16)]">
-                            <span class="break-all text-[var(--brand-body)]">{{ file.original_name }}</span>
+                            <span class="break-all text-[var(--brand-body)]">{{ file.original_name }}<small class="mt-1 block text-xs text-[var(--brand-muted)]">{{ file.uploader_name }} · {{ file.created_at?.slice(0, 16) }}</small></span>
                             <a v-if="canPreviewAttachment(file.mime_type)" :href="`/procurement/attachments/${file.id}/preview`" target="_blank" rel="noopener noreferrer" class="font-medium text-[var(--brand-primary)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-primary)]">预览</a>
                             <a :href="`/procurement/attachments/${file.id}/download`" class="font-medium text-[var(--brand-primary)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-primary)]">下载</a>
                         </span>

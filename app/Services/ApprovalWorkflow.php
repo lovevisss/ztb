@@ -89,7 +89,13 @@ class ApprovalWorkflow
 
         $seen = [];
         $skipped = [];
-        $resolved = array_values(array_filter($resolved, function (array $step) use (&$seen, &$skipped) {
+        $resolved = array_values(array_filter($resolved, function (array $step) use (&$seen, &$skipped, $application) {
+            // A prior decision in another role cannot supply the manager's mandatory evidence.
+            if ($application->purchase_method === '单一来源' && $step['role_code'] === 'procurement_manager') {
+                $seen[$step['assignee_id']] = $step['role_code'];
+
+                return true;
+            }
             if (isset($seen[$step['assignee_id']])) {
                 $skipped[] = $step['role_code'].'：与 '.$seen[$step['assignee_id']].' 为同一审批人，已跳过';
 

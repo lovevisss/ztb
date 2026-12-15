@@ -282,4 +282,17 @@ class SelfPurchaseSectionsTest extends TestCase
         $this->assertSame(['department_head', 'asset_head', 'procurement_manager', 'finance'], DB::table('approval_steps')->where('application_id', $id)->where('attempt', 2)->orderBy('position')->pluck('role_code')->all());
         $this->assertDatabaseHas('approval_events', ['application_id' => $id, 'event' => 'duplicate_skipped']);
     }
+
+    public function test_single_source_keeps_manager_evidence_step_even_if_the_same_person_approved_earlier(): void
+    {
+        $people = $this->setupPeople();
+        $id = $this->draft($people, 10000);
+        DB::table('procurement_applications')->where('id', $id)->update(['purchase_method' => '单一来源']);
+        DB::table('approval_role_defaults')->updateOrInsert(['role_code' => 'procurement_manager'], ['user_id' => $people['head']->id]);
+        $this->actingAs($people['applicant'])->post(route('procurement.applications.sections.submit', $id))->assertSessionHasNoErrors();
+        $steps = DB::table('approval_steps')->where('application_id', $id)->orderBy('position')->get();
+        $this->assertSame(['department_head', 'procurement_manager', 'finance'], $steps->pluck('role_code')->all());
+        $this->actingAs($people['head'])->post(route('procurement.approvals.decide', $steps[0]->id), ['action' => 'approve'])->assertSessionHasNoErrors();
+        $this->post(route('procurement.approvals.decide', $steps[1]->id), ['action' => 'approve'])->assertSessionHasErrors('single_source_basis');
+    }
 }

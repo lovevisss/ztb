@@ -4,12 +4,15 @@ namespace App\Http\Controllers;
 
 use App\Models\ApprovalStep;
 use App\Models\ProcurementApplication;
+use App\Models\ProcurementAttachment;
 use App\Services\ProcurementAccess;
 use App\Services\ProcurementArchiveMaterials;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -105,7 +108,7 @@ class ApprovalController extends Controller
             'events' => DB::table('approval_events')->leftJoin('users', 'users.id', '=', 'approval_events.actor_id')
                 ->where('approval_events.application_id', $application->id)->orderBy('approval_events.id')
                 ->get(['approval_events.*', 'users.name as actor_name']),
-            'attachments' => DB::table('procurement_attachments')->where('application_id', $application->id)->get(['id', 'kind', 'original_name', 'mime_type']),
+            'attachments' => ProcurementAttachment::forDisplay($application->id),
             'lineItems' => DB::table('procurement_line_items')->where('application_id', $application->id)->orderBy('position')->get(),
             'engineering' => DB::table('procurement_engineering_details')->where('application_id', $application->id)->first(),
             'budgetAllocations' => DB::table('procurement_budget_allocations')->where('application_id', $application->id)->get(),
@@ -130,44 +133,76 @@ class ApprovalController extends Controller
             'opinion' => ['required_if:action,return,reject', 'nullable', 'string', 'max:2000'],
         ]);
 
-        DB::transaction(function () use ($request, $step, $data) {
-            $application = ProcurementApplication::query()->lockForUpdate()->findOrFail($step->application_id);
-            $locked = ApprovalStep::query()->lockForUpdate()->findOrFail($step->id);
-            abort_unless($locked->status === 'pending' && $locked->assignee_id === $request->user()->id, 403);
-            abort_unless($application->status === 'submitted' && $application->approval_attempt === $locked->attempt, 403);
+        $path = null;
+        try {
+            DB::transaction(function () use ($request, $step, $data, &$path) {
+                $application = ProcurementApplication::query()->lockForUpdate()->findOrFail($step->application_id);
+                $locked = ApprovalStep::query()->lockForUpdate()->findOrFail($step->id);
+                abort_unless($locked->status === 'pending' && $locked->assignee_id === $request->user()->id, 403);
+                abort_unless($application->status === 'submitted' && $application->approval_attempt === $locked->attempt, 403);
 
-            $locked->update([
-                'status' => $data['action'] === 'approve' ? 'approved' : ($data['action'] === 'return' ? 'returned' : 'rejected'),
-                'opinion' => $data['opinion'] ?? null,
-                'acted_at' => now(),
-            ]);
-
-            if ($data['action'] === 'approve') {
-                $next = ApprovalStep::query()->where('application_id', $application->id)
-                    ->where('attempt', $locked->attempt)->where('position', '>', $locked->position)
-                    ->orderBy('position')->first();
-                if ($next !== null) {
-                    $next->update(['status' => 'pending']);
-                } else {
-                    $application->update(['status' => 'approved']);
+                $requiresBasis = $data['action'] === 'approve' && $locked->role_code === 'procurement_manager'
+                    && $application->purchase_method === '单一来源';
+                $request->validate([
+                    'single_source_basis' => $requiresBasis ? ['required', ...ProcurementAttachment::DOCUMENT_RULES] : ['prohibited'],
+                ], [
+                    'single_source_basis.required' => '请上传单一来源论证材料或采购制度依据截图。',
+                    'single_source_basis.mimes' => '请上传 PDF、Word、Excel 或 PNG/JPG 图片。',
+                    'single_source_basis.max' => '单一来源采购依据不能超过20 MB。',
+                ]);
+                $details = $data['opinion'] ?? null;
+                if ($requiresBasis) {
+                    $file = $request->file('single_source_basis');
+                    $path = $file->store('procurement/'.$application->id.'/approval', 'local');
+                    if (! $path) {
+                        throw ValidationException::withMessages(['single_source_basis' => '附件保存失败，请重新上传。']);
+                    }
+                    $basis = ProcurementAttachment::create([
+                        'application_id' => $application->id, 'uploaded_by' => $request->user()->id,
+                        'kind' => 'single_source_basis', 'original_name' => $file->getClientOriginalName(),
+                        'disk' => 'local', 'path' => $path, 'mime_type' => $file->getMimeType(), 'size' => $file->getSize(),
+                    ]);
+                    $details = trim($details."\n单一来源采购依据（附件 #{$basis->id}）：".$basis->original_name);
                 }
-            } else {
-                ApprovalStep::query()->where('application_id', $application->id)
-                    ->where('attempt', $locked->attempt)->where('status', 'queued')
-                    ->update(['status' => 'cancelled']);
-                $application->update(['status' => $data['action'] === 'return' ? 'returned' : 'rejected']);
-            }
 
-            DB::table('approval_events')->insert([
-                'application_id' => $application->id,
-                'step_id' => $locked->id,
-                'actor_id' => $request->user()->id,
-                'event' => $data['action'] === 'approve' ? 'approved' : ($data['action'] === 'return' ? 'returned' : 'rejected'),
-                'details' => $data['opinion'] ?? null,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-        });
+                $locked->update([
+                    'status' => $data['action'] === 'approve' ? 'approved' : ($data['action'] === 'return' ? 'returned' : 'rejected'),
+                    'opinion' => $data['opinion'] ?? null,
+                    'acted_at' => now(),
+                ]);
+
+                if ($data['action'] === 'approve') {
+                    $next = ApprovalStep::query()->where('application_id', $application->id)
+                        ->where('attempt', $locked->attempt)->where('position', '>', $locked->position)
+                        ->orderBy('position')->first();
+                    if ($next !== null) {
+                        $next->update(['status' => 'pending']);
+                    } else {
+                        $application->update(['status' => 'approved']);
+                    }
+                } else {
+                    ApprovalStep::query()->where('application_id', $application->id)
+                        ->where('attempt', $locked->attempt)->where('status', 'queued')
+                        ->update(['status' => 'cancelled']);
+                    $application->update(['status' => $data['action'] === 'return' ? 'returned' : 'rejected']);
+                }
+
+                DB::table('approval_events')->insert([
+                    'application_id' => $application->id,
+                    'step_id' => $locked->id,
+                    'actor_id' => $request->user()->id,
+                    'event' => $data['action'] === 'approve' ? 'approved' : ($data['action'] === 'return' ? 'returned' : 'rejected'),
+                    'details' => $details,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            });
+        } catch (\Throwable $exception) {
+            if ($path) {
+                Storage::disk('local')->delete($path);
+            }
+            throw $exception;
+        }
 
         return to_route('procurement.applications.show', $step->application_id);
     }

@@ -151,6 +151,8 @@ class CentralTenderApplicationController extends Controller
             'service_requirements' => [$required, 'string'],
             'acceptance_criteria' => [$required, 'string'],
             'budget_basis_note' => [$required, 'string'],
+            'meeting_notice' => ['nullable', ...ProcurementAttachment::DOCUMENT_RULES],
+            'single_source_basis' => ['prohibited'],
             'demand_document' => ['nullable', 'file', 'mimes:pdf,doc,docx,xls,xlsx,png,jpg,jpeg', 'max:20480'],
             'budget_basis_document' => ['nullable', 'file', 'mimes:pdf,doc,docx,xls,xlsx,png,jpg,jpeg', 'max:20480'],
             'other_documents' => ['nullable', 'array', 'max:10'],
@@ -158,7 +160,7 @@ class CentralTenderApplicationController extends Controller
         ]);
 
         $data['budget_cents'] = isset($data['budget']) ? (int) round((float) $data['budget'] * 100) : null;
-        unset($data['budget'], $data['demand_document'], $data['budget_basis_document'], $data['other_documents']);
+        unset($data['meeting_notice'], $data['budget'], $data['demand_document'], $data['budget_basis_document'], $data['other_documents']);
 
         return $data;
     }
@@ -190,7 +192,7 @@ class CentralTenderApplicationController extends Controller
     /** @param list<string> $storedPaths */
     private function storeAttachments(Request $request, ProcurementApplication $application, array &$storedPaths): void
     {
-        foreach (['demand_document', 'budget_basis_document'] as $kind) {
+        foreach (['demand_document', 'budget_basis_document', 'meeting_notice'] as $kind) {
             if ($request->hasFile($kind)) {
                 $this->storeAttachment($request->file($kind), $kind, $request, $application, $storedPaths);
             }
@@ -228,6 +230,7 @@ class CentralTenderApplicationController extends Controller
             return;
         }
 
+        ProcurementAttachment::requireMeetingNotice($application, $application->budget_cents);
         $application->update([
             'status' => 'submitted',
             'purchase_type' => 'central_tender',

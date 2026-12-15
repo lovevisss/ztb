@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\ProcurementApplication;
+use App\Models\ProcurementAttachment;
 use App\Services\ProcurementAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -25,7 +26,7 @@ class ProcurementArchiveController extends Controller
             'approvalSteps' => DB::table('approval_steps')->where('application_id', $application->id)->orderBy('attempt')->orderBy('position')->get(),
             'approvalEvents' => DB::table('approval_events')->where('application_id', $application->id)->orderBy('id')->get(),
             'executionEvents' => DB::table('procurement_execution_events')->where('application_id', $application->id)->orderBy('id')->get(),
-            'attachments' => DB::table('procurement_attachments')->where('application_id', $application->id)->orderBy('id')->get(['id', 'kind', 'original_name', 'size', 'mime_type']),
+            'attachments' => ProcurementAttachment::forDisplay($application->id),
         ]);
     }
 
