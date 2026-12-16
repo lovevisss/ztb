@@ -53,6 +53,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::put('admin/approval-assignees/{role}', [ApprovalAssigneeSettingsController::class, 'update'])->name('approval-assignees.update');
     Route::get('admin/organization', [SchoolOrganizationController::class, 'index'])->name('organization.index');
     Route::post('admin/organization/sync', [SchoolOrganizationController::class, 'sync'])->name('organization.sync');
+    Route::post('admin/organization/sync-departments', [SchoolOrganizationController::class, 'syncDepartments'])->name('organization.sync-departments');
     Route::put('admin/organization/positions/{code}/roles', [SchoolOrganizationController::class, 'updatePositionRoles'])->name('organization.position-roles.update');
     Route::get('procurement/pending-work', [DashboardController::class, 'pending'])->name('procurement.pending-work');
     Route::get('procurement/applications', [ProcurementApplicationController::class, 'index'])->name('procurement.applications.index');

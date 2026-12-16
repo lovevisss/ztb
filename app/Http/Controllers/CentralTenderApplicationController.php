@@ -19,6 +19,9 @@ use Throwable;
 
 class CentralTenderApplicationController extends Controller
 {
+    // 典图软件、未分配院系、教学部门、非教学部门
+    private const HIDDEN_USAGE_DEPARTMENT_CODES = ['100', '900', '1003', '1004'];
+
     public function create(Request $request): Response
     {
         return Inertia::render('procurement/TenderPolicy');
@@ -112,7 +115,13 @@ class CentralTenderApplicationController extends Controller
             'applicantPhone' => $request->user()->mobile_phone,
             'departmentName' => DB::table('departments')->where('id', $request->user()->department_id)->value('name'),
             'applicantDepartmentId' => $request->user()->department_id,
-            'departments' => DB::table('departments')->orderBy('name')->get(['id', 'name']),
+            'departments' => DB::table('departments')
+                ->when(! $self, fn ($query) => $query
+                    ->where(fn ($codes) => $codes->whereNotIn('external_code', self::HIDDEN_USAGE_DEPARTMENT_CODES)
+                        ->orWhereNull('external_code'))
+                    ->orderByRaw('CASE WHEN external_code IS NULL THEN 1 ELSE 0 END')
+                    ->orderBy('external_code'))
+                ->orderBy('name')->get(['id', 'name']),
             'items' => $application === null ? [] : DB::table('procurement_line_items')->where('application_id', $application->id)->orderBy('position')->get(),
             'engineering' => $application === null ? null : DB::table('procurement_engineering_details')->where('application_id', $application->id)->first(),
             'engineeringBill' => $application === null ? null : ProcurementAttachment::query()

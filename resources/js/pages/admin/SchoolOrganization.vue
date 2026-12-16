@@ -13,6 +13,11 @@ type PositionRole = { position_code: string; role_code: string };
 type Role = { code: string; name: string };
 type Run = {
     id: number;
+    source: string;
+    status: string;
+    error: string | null;
+    departments_created: number | null;
+    departments_updated: number | null;
     departments_count: number;
     positions_count: number;
     people_count: number;
@@ -49,6 +54,7 @@ const props = defineProps<{
 const payload = ref('');
 const importError = ref('');
 const importing = ref(false);
+const departmentSync = useForm({});
 const mapping = useForm({ role_codes: [] as string[] });
 const selections = reactive<Record<string, string[]>>({});
 for (const position of props.positions) {
@@ -162,6 +168,26 @@ function saveRoles(code: string) {
                 >查看校内账号 →</Link
             >
         </header>
+        <section
+            class="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-[var(--brand-radius-lg)] border border-[var(--brand-border)] bg-[var(--brand-card)] p-6 shadow-sm"
+        >
+            <div>
+                <h2 class="text-xl text-[var(--brand-title)]">同步学校部门</h2>
+                <p class="mt-2 text-sm text-[var(--brand-muted)]">
+                    从学校中间库新增部门、更新名称。保留旧部门、人员归属和审批配置。
+                </p>
+            </div>
+            <el-button
+                type="primary"
+                size="large"
+                :loading="departmentSync.processing"
+                :disabled="importing"
+                @click="departmentSync.post('/admin/organization/sync-departments', { preserveScroll: true })"
+            >立即同步部门</el-button>
+            <p v-if="departmentSync.hasErrors" role="alert" class="w-full text-sm text-[var(--brand-danger)]">
+                {{ Object.values(departmentSync.errors).join('；') }}
+            </p>
+        </section>
         <p
             v-if="flash?.status"
             class="mt-[var(--brand-space-24)] rounded-[var(--brand-radius-md)] border border-[var(--brand-primary)] bg-[var(--brand-primary-light)] px-[var(--brand-space-16)] py-[var(--brand-space-16)] text-sm text-[var(--brand-primary)]"
@@ -207,6 +233,7 @@ function saveRoles(code: string) {
                     class="mt-[var(--brand-space-24)]"
                     type="primary"
                     :loading="importing"
+                    :disabled="departmentSync.processing"
                     @click="importSnapshot"
                     >校验并导入</el-button
                 >
@@ -229,11 +256,21 @@ function saveRoles(code: string) {
                             <strong>{{
                                 run.created_at.slice(0, 16).replace('T', ' ')
                             }}</strong>
-                            <p class="mt-[var(--brand-space-8)]">
+                            <p v-if="run.source === 'middata_departments'" class="mt-2">
+                                部门同步 · {{ run.status === 'failed' ? '失败' : '成功' }}
+                                <span v-if="run.status === 'success'" class="block">
+                                    读取 {{ run.departments_count }} · 新增 {{ run.departments_created }} · 更新 {{ run.departments_updated }}
+                                </span>
+                            </p>
+                            <p v-else-if="run.status === 'failed'" class="mt-2">组织同步失败</p>
+                            <p v-else class="mt-[var(--brand-space-8)]">
                                 {{ run.complete_snapshot ? '完整' : '增量' }} ·
                                 部门 {{ run.departments_count }} · 岗位
                                 {{ run.positions_count }} · 人员
                                 {{ run.people_count }}
+                            </p>
+                            <p v-if="run.status === 'failed'" class="break-words text-[var(--brand-danger)]">
+                                {{ run.source === 'middata_departments' ? run.error : '请查看应用日志。' }}
                             </p>
                             <p
                                 v-if="run.deactivated_count"

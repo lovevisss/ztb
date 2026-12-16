@@ -41,6 +41,7 @@ class RecordOperation
         'department-heads.update' => ['configuration', 'department_head_updated', '设置部门负责人'],
         'approval-assignees.update' => ['configuration', 'approval_default_updated', '设置岗位默认审批人'],
         'organization.sync' => ['account', 'organization_synced', '同步组织人员'],
+        'organization.sync-departments' => ['account', 'departments_synced', '同步学校部门'],
         'organization.position-roles.update' => ['account', 'position_roles_updated', '修改岗位角色'],
         'profile.update' => ['account', 'profile_updated', '修改个人资料'],
         'profile.destroy' => ['account', 'profile_deleted', '删除个人账号'],

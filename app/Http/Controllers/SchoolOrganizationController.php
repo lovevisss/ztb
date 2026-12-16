@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Services\SchoolDepartmentSync;
 use App\Services\SchoolOrganizationSync;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -28,6 +29,14 @@ class SchoolOrganizationController extends Controller
             'roles' => DB::table('roles')->orderBy('name')->get(['code', 'name']),
             'runs' => DB::table('organization_sync_runs')->orderByDesc('id')->limit(10)->get(),
         ]);
+    }
+
+    public function syncDepartments(Request $request, SchoolDepartmentSync $sync): RedirectResponse
+    {
+        abort_unless($request->user()->hasAnyRole(['system_admin']), 403);
+        $result = $sync->sync($request->user());
+
+        return to_route('organization.index')->with('status', "部门同步完成，新增 {$result['departments_created']} 个，更新 {$result['departments_updated']} 个。");
     }
 
     public function sync(Request $request, SchoolOrganizationSync $sync): JsonResponse|RedirectResponse

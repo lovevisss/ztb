@@ -3,11 +3,13 @@
 namespace Tests\Feature\Procurement;
 
 use App\Models\User;
+use App\Services\SchoolOrganizationSync;
 use App\Services\TenderNumber;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Inertia\Testing\AssertableInertia;
 use Tests\TestCase;
 
 class TenderSectionsTest extends TestCase
@@ -23,6 +25,45 @@ class TenderSectionsTest extends TestCase
         }
 
         return $user;
+    }
+
+    public function test_usage_departments_follow_school_codes_after_sync_and_keep_the_saved_selection(): void
+    {
+        $this->actingAs($this->user());
+        $sync = app(SchoolOrganizationSync::class);
+        $feed = ['positions' => [], 'people' => [], 'complete_snapshot' => false];
+        $sync->sync($feed + ['departments' => [
+            ['code' => '100', 'name' => '典图软件'],
+            ['code' => '900', 'name' => '未分配院系'],
+            ['code' => '1003', 'name' => '教学部门'],
+            ['code' => '1004', 'name' => '非教学部门'],
+            ['code' => '100411', 'name' => '图书馆'],
+            ['code' => '100310', 'name' => '体育部'],
+            ['code' => '100301', 'name' => '金融与经贸学院'],
+        ]]);
+        $this->get(route('procurement.tenders.new-form'))->assertInertia(fn (AssertableInertia $page) => $page
+            ->has('departments', 4)
+            ->where('departments.0.name', '金融与经贸学院')
+            ->where('departments.1.name', '体育部')
+            ->where('departments.2.name', '图书馆')
+            ->where('departments.3.name', '信息中心'));
+
+        $usageId = DB::table('departments')->where('external_code', '100310')->value('id');
+        $this->post(route('procurement.tenders.sections.create'), [
+            'section' => 'basic', 'title' => '设备采购', 'category' => '货物类', 'contact_phone' => '12345678901',
+            'is_special_purchase' => false, 'is_non_expenditure' => false, 'has_usage_department' => true,
+            'usage_department_id' => $usageId, 'reason' => '购置设备',
+        ])->assertRedirect()->assertSessionHasNoErrors();
+        $id = DB::table('procurement_applications')->value('id');
+        $sync->sync($feed + ['departments' => [['code' => '100302', 'name' => '财税学院']]]);
+        foreach (['draft', 'returned'] as $status) {
+            DB::table('procurement_applications')->where('id', $id)->update(['status' => $status]);
+            $this->get(route('procurement.tenders.edit', $id))->assertInertia(fn (AssertableInertia $page) => $page
+                ->has('departments', 5)
+                ->where('departments.1.name', '财税学院')
+                ->where('departments.2.id', $usageId)
+                ->where('application.usage_department_id', $usageId));
+        }
     }
 
     public function test_attachment_save_adds_files_and_deletes_only_own_ordinary_attachments(): void
@@ -257,15 +298,33 @@ class TenderSectionsTest extends TestCase
             ->assertInertia(fn ($page) => $page->where('applicantPhone', null));
     }
 
+    private function configureTenderApprovers(User $applicant): User
+    {
+        $head = User::factory()->create(['department_id' => $applicant->department_id, 'school_account' => 'HEAD-001']);
+        $manager = User::factory()->create(['department_id' => $applicant->department_id]);
+        foreach (['department_head', 'procurement_head', 'asset_head', 'procurement_manager'] as $role) {
+            DB::table('role_user')->insert([
+                'user_id' => $role === 'procurement_manager' ? $manager->id : $head->id,
+                'role_id' => DB::table('roles')->where('code', $role)->value('id'),
+            ]);
+        }
+        DB::table('approval_role_defaults')->insert([
+            'role_code' => 'tender_group_representative', 'user_id' => $manager->id, 'updated_by' => $manager->id,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('procurement_department_approvers')->insert([
+            'department_id' => $applicant->department_id, 'supervising_leader_id' => $head->id,
+            'tender_group_representative_id' => $manager->id, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        return $head;
+    }
+
     public function test_submit_checks_totals_and_prepends_usage_department_head(): void
     {
         $applicant = $this->user();
-        $applicantHead = User::factory()->create(['department_id' => $applicant->department_id]);
+        $applicantHead = $this->configureTenderApprovers($applicant);
         $usageHead = $this->user('教务处', true);
-        $manager = User::factory()->create(['department_id' => $applicant->department_id]);
-        foreach ([[$applicantHead, 'department_head'], [$manager, 'procurement_manager']] as [$user, $role]) {
-            DB::table('role_user')->insert(['user_id' => $user->id, 'role_id' => DB::table('roles')->where('code', $role)->value('id')]);
-        }
         $this->actingAs($applicant)->post(route('procurement.tenders.sections.create'), [
             'section' => 'basic', 'title' => '设备采购', 'category' => '货物类', 'contact_phone' => '12345678901',
             'is_special_purchase' => false, 'is_non_expenditure' => false, 'has_usage_department' => true,
@@ -277,7 +336,7 @@ class TenderSectionsTest extends TestCase
         ])->assertRedirect();
         $this->actingAs($applicant)->post(route('procurement.tenders.sections.submit', $id))->assertSessionHasErrors('budget');
         $indicator = DB::table('budget_indicators')->insertGetId([
-            'source_id' => 'school_source:test', 'source' => 'school_source', 'name' => '教学经费', 'status' => '1', 'created_at' => now(), 'updated_at' => now(),
+            'source_id' => 'school_source:test', 'source' => 'school_source', 'name' => '教学经费', 'charge_sno' => 'HEAD-001', 'status' => '1', 'created_at' => now(), 'updated_at' => now(),
         ]);
         $this->actingAs($applicant)->post(route('procurement.tenders.sections.update', $id), [
             'section' => 'budget', 'allocations' => [['budget_indicator_id' => $indicator, 'amount' => 100000]],
@@ -292,7 +351,7 @@ class TenderSectionsTest extends TestCase
             'action' => 'return', 'opinion' => '请修改清单',
         ])->assertRedirect();
         $this->actingAs($applicant)->get(route('procurement.tenders.edit', $id))->assertSuccessful();
-        $this->actingAs($manager)->get(route('procurement.tenders.edit', $id))->assertForbidden();
+        $this->actingAs($applicantHead)->get(route('procurement.tenders.edit', $id))->assertForbidden();
         $this->actingAs($applicant)->post(route('procurement.tenders.sections.update', $id), [
             'section' => 'items', 'items' => [['name' => '修改后的设备', 'quantity' => 1, 'unit_price' => 100000]],
         ])->assertRedirect();
@@ -335,7 +394,7 @@ class TenderSectionsTest extends TestCase
             'section' => 'budget', 'allocations' => [['budget_indicator_id' => $indicator, 'amount' => 100000]],
         ])->assertRedirect();
         $this->actingAs($applicant)->post(route('procurement.tenders.sections.submit', $id))
-            ->assertSessionHasErrors('usage_department_id');
+            ->assertSessionHasErrors(['approvers' => '使用部门「图书馆」尚未配置有效负责人，请联系管理员在“部门负责人”中设置。']);
         $this->assertDatabaseCount('approval_steps', 0);
     }
 
@@ -367,10 +426,7 @@ class TenderSectionsTest extends TestCase
     {
         Storage::fake('local');
         $applicant = $this->user();
-        foreach (['department_head', 'procurement_manager'] as $role) {
-            $approver = User::factory()->create(['department_id' => $applicant->department_id]);
-            DB::table('role_user')->insert(['user_id' => $approver->id, 'role_id' => DB::table('roles')->where('code', $role)->value('id')]);
-        }
+        $this->configureTenderApprovers($applicant);
         $this->actingAs($applicant)->post(route('procurement.tenders.sections.create'), [
             'section' => 'basic', 'title' => '教学楼装修', 'category' => '工程类',
             'contact_phone' => '13800138000', 'reason' => '装修教学楼', 'procurement_requirements' => null,
@@ -380,7 +436,7 @@ class TenderSectionsTest extends TestCase
         $this->actingAs($applicant)->post(route('procurement.tenders.sections.update', $id), [
             'section' => 'engineering', 'category' => '工程类', 'project_name' => '教学楼装修', 'estimated_cost' => 100000,
         ])->assertRedirect();
-        $indicator = DB::table('budget_indicators')->insertGetId(['source_id' => 'school_source:engineering', 'source' => 'school_source', 'name' => '工程经费', 'status' => '1', 'created_at' => now(), 'updated_at' => now()]);
+        $indicator = DB::table('budget_indicators')->insertGetId(['source_id' => 'school_source:engineering', 'source' => 'school_source', 'name' => '工程经费', 'charge_sno' => 'HEAD-001', 'status' => '1', 'created_at' => now(), 'updated_at' => now()]);
         $this->actingAs($applicant)->post(route('procurement.tenders.sections.update', $id), [
             'section' => 'budget', 'allocations' => [['budget_indicator_id' => $indicator, 'amount' => 100000]],
         ])->assertRedirect();

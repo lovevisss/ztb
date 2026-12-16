@@ -7,16 +7,12 @@ use Illuminate\Validation\ValidationException;
 
 class MiddataOrganizationFeed
 {
-    /** @return array<string, mixed> */
-    public function read(): array
+    /** @return list<array{code: string, name: string, parent_code: null, active: bool}> */
+    public function readDepartments(): array
     {
-        $source = DB::connection('school_source');
-        $departments = $source->table('t_cx_xyxx')->get(['dwbm', 'dwmc', 'lsdwh']);
-        $people = $source->table('t_cx_zzqxryxx')->whereIn('rylx', ['1', '2'])
-            ->get(['xgh', 'xm', 'rylx', 'dwbm', 'dzyx', 'yddh']);
-
-        if ($departments->isEmpty() || $people->isEmpty()) {
-            throw ValidationException::withMessages(['source' => '来源部门或人员数据为空，已取消同步。']);
+        $departments = DB::connection('school_source')->table('t_cx_xyxx')->get(['dwbm', 'dwmc']);
+        if ($departments->isEmpty()) {
+            throw ValidationException::withMessages(['source' => '来源部门数据为空，已取消同步。']);
         }
 
         $departmentCodes = [];
@@ -24,13 +20,27 @@ class MiddataOrganizationFeed
         foreach ($departments as $department) {
             $code = trim((string) $department->dwbm);
             $name = trim((string) $department->dwmc);
-            if ($code === '' || $name === '' || isset($departmentCodes[$code])) {
+            if ($code === '' || $name === '' || mb_strlen($code) > 255 || mb_strlen($name) > 255 || isset($departmentCodes[$code])) {
                 throw ValidationException::withMessages(['source' => '来源院系编码或名称无效，或编码重复。']);
             }
             $departmentCodes[$code] = true;
             $departmentFeed[] = ['code' => $code, 'name' => $name, 'parent_code' => null, 'active' => true];
         }
-        if (! in_array('900', array_column($departmentFeed, 'code'), true)) {
+
+        return $departmentFeed;
+    }
+
+    /** @return array<string, mixed> */
+    public function read(): array
+    {
+        $departmentFeed = $this->readDepartments();
+        $people = DB::connection('school_source')->table('t_cx_zzqxryxx')->whereIn('rylx', ['1', '2'])
+            ->get(['xgh', 'xm', 'rylx', 'dwbm', 'dzyx', 'yddh']);
+        if ($people->isEmpty()) {
+            throw ValidationException::withMessages(['source' => '来源人员数据为空，已取消同步。']);
+        }
+        $departmentCodes = array_fill_keys(array_column($departmentFeed, 'code'), true);
+        if (! isset($departmentCodes['900'])) {
             $departmentCodes['900'] = true;
             $departmentFeed[] = ['code' => '900', 'name' => '未分配院系', 'parent_code' => null, 'active' => true];
         }
