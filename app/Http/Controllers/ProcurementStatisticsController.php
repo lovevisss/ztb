@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\ProcurementApplicantDepartments;
 use App\Services\ProcurementSpreadsheet;
 use App\Services\ProcurementStatistics;
 use Illuminate\Http\Request;
@@ -23,7 +24,7 @@ class ProcurementStatisticsController extends Controller
             'filters' => $filters,
             'departments' => $request->user()->hasAnyRole(['procurement_manager', 'system_admin'])
                 ? DB::table('departments')->orderBy('name')->get(['id', 'name'])
-                : DB::table('departments')->where('id', $request->user()->department_id)->get(['id', 'name']),
+                : app(ProcurementApplicantDepartments::class)->options($request->user()),
         ]);
     }
 
