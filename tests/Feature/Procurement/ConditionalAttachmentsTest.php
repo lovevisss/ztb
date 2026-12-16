@@ -4,6 +4,7 @@ namespace Tests\Feature\Procurement;
 
 use App\Models\ProcurementApplication;
 use App\Models\User;
+use App\Services\TenderRequirements;
 use App\Services\ApprovalWorkflow;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -100,6 +101,7 @@ class ConditionalAttachmentsTest extends TestCase
             $this->post(route('procurement.tenders.sections.create'), [
                 'section' => 'basic', 'title' => '设备', 'category' => '货物类', 'contact_phone' => '123',
                 'purchase_method' => '单一来源', 'is_special_purchase' => true, 'is_non_expenditure' => false,
+                'tender_requirements' => array_fill_keys(array_keys(TenderRequirements::LABELS), '实际填写'),
                 'has_usage_department' => false, 'reason' => '教学需要',
             ])->assertSessionHasNoErrors();
             $id = DB::table('procurement_applications')->max('id');

@@ -5,6 +5,7 @@ namespace Tests\Feature\Procurement;
 use App\Models\ProcurementApplication;
 use App\Models\User;
 use App\Services\ApprovalWorkflow;
+use App\Services\TenderRequirements;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -164,7 +165,7 @@ class SelfPurchaseSectionsTest extends TestCase
         ])->assertForbidden();
     }
 
-    public function test_reason_is_required_only_on_submission_for_both_forms_and_requirements_are_optional(): void
+    public function test_reason_is_required_only_on_submission_for_both_forms_and_legacy_requirements_are_optional(): void
     {
         $people = $this->setupPeople();
         foreach (['self_purchase', 'central_tender'] as $form) {
@@ -173,6 +174,9 @@ class SelfPurchaseSectionsTest extends TestCase
                 'application_form' => $form, 'reason' => null, 'procurement_requirements' => null,
             ]);
             if ($form === 'central_tender') {
+                ProcurementApplication::findOrFail($id)->update([
+                    'tender_requirements' => array_fill_keys(array_keys(TenderRequirements::LABELS), '实际填写'),
+                ]);
                 DB::table('procurement_line_items')->where('application_id', $id)->update(['unit_price_cents' => 10_000_000, 'total_cents' => 10_000_000]);
                 DB::table('procurement_budget_allocations')->where('application_id', $id)->update(['amount_cents' => 10_000_000]);
             }

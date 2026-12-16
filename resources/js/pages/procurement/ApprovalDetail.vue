@@ -62,6 +62,7 @@ type Engineering = { project_name: string | null; construction_content: string |
 type User = { id: number; name: string };
 
 const props = defineProps<{
+    requirementRows: [string, string][];
     application: Application;
     applicantName: string | null;
     applicantDepartmentName: string | null;
@@ -285,12 +286,14 @@ const basicFields = computed(() => [
 ]);
 const longFields = computed(() => [
     ['申请特殊采购方式理由', props.application.special_purchase_reason],
-    ['采购要求', props.application.procurement_requirements],
+    ...(props.requirementRows?.length ? props.requirementRows : [['采购要求', props.application.procurement_requirements]]),
     ['采购清单说明', props.application.purchase_list],
     ['采购理由说明', props.application.reason],
-    ['技术参数', props.application.technical_parameters],
-    ['服务要求', props.application.service_requirements],
-    ['验收标准', props.application.acceptance_criteria],
+    ...(props.requirementRows?.length ? [] : [
+        ['技术参数', props.application.technical_parameters],
+        ['服务要求', props.application.service_requirements],
+        ['验收标准', props.application.acceptance_criteria],
+    ]),
     ['预算测算说明', props.application.budget_basis_note],
     ['备注', props.application.remarks],
 ].filter((entry): entry is [string, string] => !!entry[1]?.trim()));

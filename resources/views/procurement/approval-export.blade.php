@@ -84,7 +84,13 @@
 
 <h2>采购要求与说明</h2>
 <table>
-    @foreach ([['采购要求', $application->procurement_requirements], ['采购理由', $application->reason], ['特殊采购方式理由', $application->special_purchase_reason], ['服务要求', $application->service_requirements], ['验收标准', $application->acceptance_criteria], ['预算测算说明', $application->budget_basis_note], ['备注', $application->remarks]] as [$label, $value])
+    @php
+        $requirements = \App\Services\TenderRequirements::rows($application) ?: [
+            ['采购要求', $application->procurement_requirements], ['服务要求', $application->service_requirements],
+            ['验收标准', $application->acceptance_criteria],
+        ];
+    @endphp
+    @foreach ([...$requirements, ['采购理由', $application->reason], ['特殊采购方式理由', $application->special_purchase_reason], ['预算测算说明', $application->budget_basis_note], ['备注', $application->remarks]] as [$label, $value])
         @if (filled($value)) <tr><td class="label">{{ $label }}</td><td class="text">{{ $value }}</td></tr> @endif
     @endforeach
 </table>

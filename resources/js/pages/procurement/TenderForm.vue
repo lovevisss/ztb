@@ -5,11 +5,15 @@ import { parseItemCsv, populateItemTemplate, validateItemRows } from '@/lib/proc
 import { canPreviewAttachment } from '@/lib/procurement-attachment';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
+import guide from '@/lib/tender-guide.json';
+
+type RequirementKey = keyof typeof guide;
+const requirementKeys = Object.keys(guide) as RequirementKey[];
 type Item = { name: string; specification: string; quantity: number; unit_price: number; unit: string; remarks: string };
 type SavedItem = { name: string; specification: string | null; quantity: number; unit_price_cents: number; unit: string | null; remarks: string | null };
 type Indicator = { id: number; code: string | null; name: string; director: string | null; department_code: string | null; department_name: string | null; status: string | null; available_cents: number | null };
 type CatalogItem = { id: number; name: string; specification: string | null; unit: string | null; unit_price_cents: number; remarks: string | null };
-type Application = { id: number; status: string; project_number: string | null; title: string | null; category: string | null; contact_phone: string | null; purchase_method: string | null; is_special_purchase: boolean; special_purchase_reason: string | null; is_non_expenditure: boolean; has_usage_department: boolean; usage_department_id: number | null; procurement_requirements: string | null; remarks: string | null; budget_basis_note: string | null; budget_cents: number | null; responsible_department_id: number | null; reason_category: string | null; reason: string | null; has_furniture: boolean; has_equipment_asset: boolean };
+type Application = { tender_requirements: Partial<Record<RequirementKey, string | null>> | null; id: number; status: string; project_number: string | null; title: string | null; category: string | null; contact_phone: string | null; purchase_method: string | null; is_special_purchase: boolean; special_purchase_reason: string | null; is_non_expenditure: boolean; has_usage_department: boolean; usage_department_id: number | null; procurement_requirements: string | null; remarks: string | null; budget_basis_note: string | null; budget_cents: number | null; responsible_department_id: number | null; reason_category: string | null; reason: string | null; has_furniture: boolean; has_equipment_asset: boolean };
 type Attachment = { kind: string; id: number; original_name: string; size: number; mime_type: string | null };
 type Allocation = { budget_indicator_id: number; amount_cents: number; code: string | null; name: string; director: string | null };
 type Engineering = { project_name: string | null; construction_content: string | null; project_overview: string | null; schedule_requirements: string | null; estimated_cost_cents: number | null };
@@ -78,12 +82,20 @@ const basic = useForm({
     is_non_expenditure: props.application?.is_non_expenditure ?? false,
     has_usage_department: props.application?.has_usage_department ?? false,
     usage_department_id: props.application?.usage_department_id ?? null as number | null,
+    tender_requirements: Object.fromEntries(requirementKeys.map(key => [key, props.application?.tender_requirements?.[key] ?? ''])) as Record<RequirementKey, string>,
     procurement_requirements: props.application?.procurement_requirements ?? '', remarks: props.application?.remarks ?? '',
     responsible_department_id: props.application?.responsible_department_id ?? props.applicantDepartmentId,
     reason_category: props.application?.reason_category ?? '', reason: props.application?.reason ?? '',
     has_furniture: props.application?.has_furniture ?? false,
     has_equipment_asset: props.application?.has_equipment_asset ?? false,
 });
+const usesGuide = computed(() => !props.selfPurchase && ['货物类', '服务类'].includes(basic.category));
+const missingRequirements = ref<RequirementKey[]>([]);
+function citeTemplate(key: RequirementKey) {
+    if (basic.tender_requirements[key].trim() && !window.confirm('引用模板将替换此项已填写的内容，是否继续？')) return;
+    basic.tender_requirements[key] = guide[key].text;
+    document.getElementById('requirement-' + key)?.focus();
+}
 const hasResponsibleDepartment = ref(Boolean(props.application?.responsible_department_id && props.application.responsible_department_id !== props.applicantDepartmentId));
 watch(hasResponsibleDepartment, (has) => { basic.responsible_department_id = has ? null : props.applicantDepartmentId; });
 watch(() => basic.is_special_purchase, (special) => {
@@ -265,6 +277,7 @@ function save(section: Tab | 'engineering') {
         preserveScroll: true,
         onSuccess: async () => {
             resolved = true;
+            if (section === 'basic') submissionErrors.value = [];
             if (section === 'attachments') {
                 attachmentForm.meeting_notice = null;
                 if (noticeInput.value) noticeInput.value.value = '';
@@ -287,6 +300,24 @@ function save(section: Tab | 'engineering') {
 }
 function submit() {
     if (!props.application) return;
+    submissionErrors.value = [];
+    if (usesGuide.value) {
+        missingRequirements.value = requirementKeys.filter(key => !basic.tender_requirements[key].trim());
+        const first = missingRequirements.value[0];
+        if (first) {
+            const field = document.getElementById('requirement-' + first);
+            field?.focus({ preventScroll: true });
+            field?.scrollIntoView({ block: 'center' });
+            return;
+        }
+    }
+    const saved = props.application;
+    if (!props.selfPurchase && (basic.category !== saved.category ||
+        (usesGuide.value && requirementKeys.some(key => basic.tender_requirements[key].trim() !== (saved.tender_requirements?.[key] ?? '').trim())))) {
+        submissionErrors.value = ['采购归属或采购要求已变更，请先保存基本信息。'];
+        scrollToSection('basic');
+        return;
+    }
     if (attachmentForm.meeting_notice || attachmentForm.delete_ids.length || attachmentForm.files.length) {
         submissionErrors.value = ['附件有未保存的变更，请先保存附件。'];
         scrollToSection('attachments');
@@ -435,7 +466,30 @@ async function importItems(event: Event) {
                 <div class="form-group"><h3>采购要求与备注</h3><div class="space-y-5">
                     <label v-if="selfPurchase" class="block"><span class="label">采购理由 <span class="required">*</span></span><select v-model="basic.reason_category" class="field"><option value="">请选择</option><option>原采购（服务）合同到期，需重新采购</option><option>原设备损坏或已无法满足现有需求，需重新采购</option><option>因会议或活动（课题等）需要，申请采购（列明会议活动或课题名称及内容）</option><option>上述都不是，请自行列明</option></select><small class="error">{{ basic.errors.reason_category }}</small></label>
                     <label class="block"><span class="label">理由说明 <span class="required">*</span></span><textarea v-model="basic.reason" class="field min-h-24" placeholder="请说明具体采购背景与用途，正式提交时必填" /><small class="error">{{ basic.errors.reason }}</small></label>
-                    <label class="block"><span class="label">采购要求（评标、供货、质保等，选填）</span><textarea v-model="basic.procurement_requirements" class="field min-h-36" rows="6" /><small class="error">{{ basic.errors.procurement_requirements }}</small></label>
+                    <template v-if="usesGuide">
+                        <details v-if="application?.procurement_requirements" class="text-sm">
+                            <summary class="cursor-pointer">查看原采购要求</summary>
+                            <p class="mt-2 whitespace-pre-wrap break-words">{{ application.procurement_requirements }}</p>
+                        </details>
+                        <div v-for="key in requirementKeys" :key="key" class="space-y-2">
+                            <label class="label" :for="'requirement-' + key">{{ guide[key].label }} <span class="required">*</span></label>
+                            <div class="rounded-[var(--brand-radius-md)] bg-[var(--brand-primary-light)] px-4 text-sm">
+                                <div class="relative">
+                                    <details :open="guide[key].text.length < 200">
+                                        <summary class="mr-20 cursor-pointer py-3 font-medium text-[var(--brand-primary)]">填写参考</summary>
+                                        <p class="whitespace-pre-wrap break-words pb-4 leading-7 text-[var(--brand-body)]">{{ guide[key].text }}</p>
+                                    </details>
+                                    <button type="button" class="absolute top-0 right-0 py-3 font-medium text-[var(--brand-primary)] hover:underline"
+                                        :aria-label="'引用模板：' + guide[key].label" @click="citeTemplate(key)">引用模板</button>
+                                </div>
+                            </div>
+                            <textarea :id="'requirement-' + key" v-model="basic.tender_requirements[key]" class="field"
+                                :rows="guide[key].text.length >= 200 ? 6 : 3" aria-required="true"
+                                :aria-invalid="missingRequirements.includes(key) && !basic.tender_requirements[key].trim()" />
+                            <small v-if="missingRequirements.includes(key) && !basic.tender_requirements[key].trim()" class="error">请填写{{ guide[key].label }}。</small>
+                        </div>
+                    </template>
+                    <label v-else class="block"><span class="label">采购要求（评标、供货、质保等，选填）</span><textarea v-model="basic.procurement_requirements" class="field min-h-36" rows="6" /><small class="error">{{ basic.errors.procurement_requirements }}</small></label>
                     <label class="block"><span class="label">备注</span><textarea v-model="basic.remarks" class="field min-h-28" rows="4" /></label>
                 </div></div>
             </div>

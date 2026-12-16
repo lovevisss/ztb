@@ -7,6 +7,7 @@ use App\Models\ProcurementAttachment;
 use App\Services\ApprovalWorkflow;
 use App\Services\ProcurementThreshold;
 use App\Services\SelfPurchaseDepartments;
+use App\Services\TenderRequirements;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -80,7 +81,7 @@ class CentralTenderApplicationController extends Controller
     {
         $this->authorizeDraft($request, $application);
 
-        $data = $this->validatedData($request);
+        $data = $this->validatedData($request, $application);
         $this->validateSubmission($request, $data, $application->department_id, $application);
 
         $storedPaths = [];
@@ -140,12 +141,16 @@ class CentralTenderApplicationController extends Controller
     }
 
     /** @return array<string, string|int|bool|null> */
-    private function validatedData(Request $request): array
+    private function validatedData(Request $request, ?ProcurementApplication $application = null): array
     {
         $intent = $request->validate(['intent' => ['required', 'in:draft,submit']])['intent'];
         $required = $intent === 'submit' ? 'required' : 'nullable';
 
+        $category = $request->input('category') ?? $application?->category;
+        $structured = is_string($category) && TenderRequirements::applies($category);
         $data = $request->validate([
+            'category' => ['sometimes', 'required', 'in:工程类,货物类,服务类'],
+            ...TenderRequirements::rules(),
             'title' => [$required, 'string', 'max:255'],
             'project_leader' => [$required, 'string', 'max:255'],
             'budget' => [$required, 'numeric', 'min:0.01', 'decimal:0,2'],
@@ -156,9 +161,9 @@ class CentralTenderApplicationController extends Controller
             'procurement_requirements' => ['nullable', 'string'],
             'reason' => [$required, 'string'],
             'purchase_list' => [$required, 'string'],
-            'technical_parameters' => [$required, 'string'],
-            'service_requirements' => [$required, 'string'],
-            'acceptance_criteria' => [$required, 'string'],
+            'technical_parameters' => [$structured ? 'nullable' : $required, 'string'],
+            'service_requirements' => [$structured ? 'nullable' : $required, 'string'],
+            'acceptance_criteria' => [$structured ? 'nullable' : $required, 'string'],
             'budget_basis_note' => [$required, 'string'],
             'meeting_notice' => ['nullable', ...ProcurementAttachment::DOCUMENT_RULES],
             'single_source_basis' => ['prohibited'],
@@ -168,6 +173,12 @@ class CentralTenderApplicationController extends Controller
             'other_documents.*' => ['file', 'mimes:pdf,doc,docx,xls,xlsx,png,jpg,jpeg', 'max:20480'],
         ]);
 
+        if ($intent === 'submit' && $structured) {
+            $values = array_key_exists('tender_requirements', $data) ? $data['tender_requirements'] : $application?->tender_requirements;
+            if ($errors = TenderRequirements::errors($category, $values)) {
+                throw ValidationException::withMessages($errors);
+            }
+        }
         $data['budget_cents'] = isset($data['budget']) ? (int) round((float) $data['budget'] * 100) : null;
         unset($data['meeting_notice'], $data['budget'], $data['demand_document'], $data['budget_basis_document'], $data['other_documents']);
 

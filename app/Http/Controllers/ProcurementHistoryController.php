@@ -50,6 +50,7 @@ class ProcurementHistoryController extends Controller
                     'title', 'budget_cents', 'funding_source', 'organization_form', 'purchase_method',
                     'reason', 'responsible_department', 'is_fixed_asset', 'application_form',
                     'project_leader', 'procurement_requirements', 'purchase_list',
+                    ...($application->application_form === 'central_tender' ? ['category', 'tender_requirements'] : []),
                     'technical_parameters', 'service_requirements', 'acceptance_criteria', 'budget_basis_note',
                 ]),
                 'applicant_id' => $request->user()->id,

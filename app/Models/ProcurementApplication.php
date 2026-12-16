@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 class ProcurementApplication extends Model
 {
     protected $fillable = [
+        'tender_requirements',
         'applicant_id', 'department_id', 'title', 'budget_cents', 'funding_source',
         'organization_form', 'purchase_method', 'reason', 'responsible_department',
         'is_fixed_asset', 'purchase_type', 'status', 'project_number', 'submitted_at',
@@ -23,6 +24,6 @@ class ProcurementApplication extends Model
 
     protected function casts(): array
     {
-        return ['is_fixed_asset' => 'boolean', 'is_special_purchase' => 'boolean', 'is_non_expenditure' => 'boolean', 'has_usage_department' => 'boolean', 'has_furniture' => 'boolean', 'has_equipment_asset' => 'boolean', 'submitted_at' => 'datetime'];
+        return ['tender_requirements' => 'array', 'is_fixed_asset' => 'boolean', 'is_special_purchase' => 'boolean', 'is_non_expenditure' => 'boolean', 'has_usage_department' => 'boolean', 'has_furniture' => 'boolean', 'has_equipment_asset' => 'boolean', 'submitted_at' => 'datetime'];
     }
 }

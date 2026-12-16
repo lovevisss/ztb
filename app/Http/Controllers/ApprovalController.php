@@ -7,6 +7,7 @@ use App\Models\ProcurementApplication;
 use App\Models\ProcurementAttachment;
 use App\Services\ProcurementAccess;
 use App\Services\ProcurementArchiveMaterials;
+use App\Services\TenderRequirements;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -93,6 +94,7 @@ class ApprovalController extends Controller
                     'search' => $request->query('search'), 'page' => $request->query('page'),
                 ])) : null,
             'application' => $application,
+            'requirementRows' => TenderRequirements::rows($application),
             'applicantName' => DB::table('users')->where('id', $application->applicant_id)->value('name'),
             'applicantDepartmentName' => DB::table('departments')->where('id', $application->department_id)->value('name'),
             'sourceApplication' => $source === null ? null : [

@@ -8,6 +8,7 @@ use App\Services\ApprovalWorkflow;
 use App\Services\ProcurementThreshold;
 use App\Services\SelfPurchaseDepartments;
 use App\Services\TenderNumber;
+use App\Services\TenderRequirements;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
@@ -127,7 +128,7 @@ class TenderSectionsController extends Controller
         DB::transaction(function () use ($request, $application, $workflow, $self) {
             $application = ProcurementApplication::query()->lockForUpdate()->findOrFail($application->id);
             $this->authorizeDraft($request, $application, $self);
-            $errors = [];
+            $errors = $self ? [] : TenderRequirements::errors($application->category, $application->tender_requirements);
             foreach (['title', 'category', 'contact_phone', 'reason'] as $field) {
                 if (blank($application->{$field})) {
                     $errors[$field] = '请填写此项。';
@@ -343,6 +344,7 @@ class TenderSectionsController extends Controller
             'has_usage_department' => ['required', 'boolean'],
             'usage_department_id' => ['nullable', 'integer', 'exists:departments,id'],
             'procurement_requirements' => ['nullable', 'string'],
+            ...($self ? [] : TenderRequirements::rules()),
             'remarks' => ['nullable', 'string'],
             'responsible_department_id' => [$self ? 'required' : 'nullable', 'integer', 'exists:departments,id'],
             'reason_category' => [$self ? 'required' : 'nullable', Rule::in(self::SELF_REASONS)],

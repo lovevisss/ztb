@@ -54,6 +54,15 @@ class CentralTenderApplicationTest extends TestCase
         ];
     }
 
+    public function test_compatibility_submission_cannot_skip_structured_requirements(): void
+    {
+        $this->actingAs($this->applicant())->post(route('procurement.tenders.store'), [
+            ...$this->tenderFields(), 'intent' => 'submit', 'category' => '服务类',
+            'tender_requirements' => ['technical' => '服务标准说明'],
+        ])->assertSessionHasErrors(['tender_requirements.payment', 'tender_requirements.other']);
+        $this->assertDatabaseCount('procurement_applications', 0);
+    }
+
     public function test_new_tender_shows_policy_before_the_form_while_editing_opens_the_form(): void
     {
         $applicant = $this->applicant();

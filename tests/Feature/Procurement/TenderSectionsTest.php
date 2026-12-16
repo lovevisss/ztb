@@ -3,6 +3,7 @@
 namespace Tests\Feature\Procurement;
 
 use App\Models\User;
+use App\Services\TenderRequirements;
 use App\Services\SchoolOrganizationSync;
 use App\Services\TenderNumber;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -25,6 +26,37 @@ class TenderSectionsTest extends TestCase
         }
 
         return $user;
+    }
+
+    public function test_goods_and_services_require_all_eight_fields_only_on_submission(): void
+    {
+        $this->actingAs($this->user());
+        $guide = json_decode(file_get_contents(resource_path('js/lib/tender-guide.json')), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame(TenderRequirements::LABELS, array_map(fn ($field) => $field['label'], $guide));
+        foreach (['货物类', '服务类'] as $category) {
+            $basic = [
+                'section' => 'basic', 'title' => '测试项目', 'category' => $category, 'contact_phone' => '12345678901',
+                'is_special_purchase' => false, 'is_non_expenditure' => false, 'has_usage_department' => false,
+                'reason' => '教学需要', 'procurement_requirements' => '原采购要求',
+            ];
+            $this->post(route('procurement.tenders.sections.create'), $basic)->assertSessionHasNoErrors();
+            $id = DB::table('procurement_applications')->max('id');
+            $submit = route('procurement.tenders.sections.submit', $id);
+            $save = route('procurement.tenders.sections.update', $id);
+            $values = array_map(fn ($label) => $label."\n实际填写", TenderRequirements::LABELS);
+            foreach (TenderRequirements::LABELS as $key => $label) {
+                $this->post($save, $basic + ['tender_requirements' => [$key => '　 '] + $values])->assertSessionHasNoErrors();
+                $this->post($submit)->assertSessionHasErrors(["tender_requirements.$key" => "请填写{$label}。"]);
+            }
+            $this->post($save, $basic + ['tender_requirements' => $values])->assertSessionHasNoErrors();
+            $this->get(route('procurement.tenders.edit', $id))->assertInertia(fn ($page) => $page
+                ->where('application.tender_requirements.technical', $values['technical']));
+            $this->get(route('procurement.applications.show', $id))->assertInertia(fn ($page) => $page
+                ->has('requirementRows', 8)->where('requirementRows.1.1', $values['payment']));
+            $this->post($save, ['category' => '工程类'] + $basic)->assertSessionHasNoErrors();
+            $this->get(route('procurement.applications.show', $id))->assertInertia(fn ($page) => $page
+                ->has('requirementRows', 0)->where('application.procurement_requirements', '原采购要求'));
+        }
     }
 
     public function test_usage_departments_follow_school_codes_after_sync_and_keep_the_saved_selection(): void
@@ -328,6 +360,7 @@ class TenderSectionsTest extends TestCase
         $this->actingAs($applicant)->post(route('procurement.tenders.sections.create'), [
             'section' => 'basic', 'title' => '设备采购', 'category' => '货物类', 'contact_phone' => '12345678901',
             'is_special_purchase' => false, 'is_non_expenditure' => false, 'has_usage_department' => true,
+            'tender_requirements' => array_fill_keys(array_keys(TenderRequirements::LABELS), '实际填写'),
             'usage_department_id' => $usageHead->department_id, 'reason' => '购置设备', 'procurement_requirements' => null,
         ])->assertRedirect();
         $id = DB::table('procurement_applications')->value('id');
@@ -383,6 +416,7 @@ class TenderSectionsTest extends TestCase
         $this->actingAs($applicant)->post(route('procurement.tenders.sections.create'), [
             'section' => 'basic', 'title' => '设备采购', 'category' => '货物类', 'contact_phone' => '12345678901',
             'is_special_purchase' => false, 'is_non_expenditure' => false, 'has_usage_department' => true,
+            'tender_requirements' => array_fill_keys(array_keys(TenderRequirements::LABELS), '实际填写'),
             'usage_department_id' => $usageDepartment->department_id, 'reason' => '购置设备', 'procurement_requirements' => null,
         ])->assertRedirect();
         $id = DB::table('procurement_applications')->value('id');
