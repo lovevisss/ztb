@@ -28,6 +28,30 @@ class TenderSectionsTest extends TestCase
         return $user;
     }
 
+    public function test_delegated_unit_is_authorized_on_creation_and_fixed_on_edit(): void
+    {
+        $delegate = $this->user()->fresh();
+        $company = DB::table('departments')->insertGetId(['name' => '海宁运和创业园管理公司']);
+        $outsider = $this->user('其他部门');
+        DB::table('procurement_department_delegates')->insert(['department_id' => $company, 'user_id' => $delegate->id]);
+        foreach (['tenders', 'applications'] as $form) {
+            $create = route("procurement.$form.sections.create");
+            $first = ['section' => 'items', 'items' => [], 'applicant_department_id' => $company];
+            $this->actingAs($outsider)->post($create, $first)->assertSessionHasErrors('applicant_department_id');
+            $this->actingAs($delegate)->post($create, $first)->assertSessionHasNoErrors();
+            $id = DB::table('procurement_applications')->max('id');
+            $this->post(route("procurement.$form.sections.update", $id), ['applicant_department_id' => $delegate->department_id] + $first)
+                ->assertSessionHasNoErrors();
+            $this->assertDatabaseHas('procurement_applications', ['id' => $id, 'department_id' => $company, 'applicant_id' => $delegate->id]);
+            $this->post($create, ['applicant_department_id' => $delegate->department_id] + $first)->assertSessionHasNoErrors();
+            $this->assertDatabaseHas('procurement_applications', [
+                'id' => DB::table('procurement_applications')->max('id'), 'department_id' => $delegate->department_id,
+            ]);
+        }
+        $this->get(route('procurement.tenders.new-form'))->assertInertia(fn ($page) => $page
+            ->has('applicantDepartments', 2)->where('applicantDepartmentId', $delegate->department_id));
+    }
+
     public function test_goods_and_services_require_all_eight_fields_only_on_submission(): void
     {
         $this->actingAs($this->user());

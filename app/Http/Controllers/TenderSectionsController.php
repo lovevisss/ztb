@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ProcurementApplication;
 use App\Models\ProcurementAttachment;
 use App\Services\ApprovalWorkflow;
+use App\Services\ProcurementApplicantDepartments;
 use App\Services\ProcurementThreshold;
 use App\Services\SelfPurchaseDepartments;
 use App\Services\TenderNumber;
@@ -48,16 +49,16 @@ class TenderSectionsController extends Controller
 
     private function createSection(Request $request, TenderNumber $numbers, bool $self): RedirectResponse
     {
-        abort_if($request->user()->department_id === null, 422, '当前用户尚未关联部门');
+        $departmentId = app(ProcurementApplicantDepartments::class)->resolve($request);
         $section = $request->validate(['section' => ['required', Rule::in(['basic', 'items', 'engineering', 'budget', 'attachments'])]])['section'];
-        $data = $this->sectionData($request, $section, null, $self);
+        $data = $this->sectionData($request, $section, null, $self, $departmentId);
         $paths = [];
         $oldPaths = [];
         try {
-            $application = DB::transaction(function () use ($request, $numbers, $section, $data, $self, &$paths, &$oldPaths) {
+            $application = DB::transaction(function () use ($request, $departmentId, $numbers, $section, $data, $self, &$paths, &$oldPaths) {
                 $application = ProcurementApplication::create([
                     'applicant_id' => $request->user()->id,
-                    'department_id' => $request->user()->department_id,
+                    'department_id' => $departmentId,
                     'application_form' => $self ? 'self_purchase' : 'central_tender',
                     'status' => 'draft',
                     'project_number' => $numbers->next(),
@@ -273,10 +274,10 @@ class TenderSectionsController extends Controller
         abort_unless($application->application_form === ($self ? 'self_purchase' : 'central_tender') && in_array($application->status, ['draft', 'returned', 'withdrawn'], true), 403);
     }
 
-    private function sectionData(Request $request, string $section, ?ProcurementApplication $application = null, bool $self = false): array
+    private function sectionData(Request $request, string $section, ?ProcurementApplication $application = null, bool $self = false, ?int $departmentId = null): array
     {
         return match ($section) {
-            'basic' => $this->basicData($request, $self),
+            'basic' => $this->basicData($request, $self, $application?->department_id ?? $departmentId),
             'items' => $request->validate([
                 'items' => ['present', 'array', 'max:500'],
                 'items.*.name' => ['required', 'string', 'max:255'],
@@ -331,7 +332,7 @@ class TenderSectionsController extends Controller
         return $data;
     }
 
-    private function basicData(Request $request, bool $self = false): array
+    private function basicData(Request $request, bool $self, ?int $departmentId): array
     {
         $data = $request->validate([
             'title' => ['nullable', 'string', 'max:255'],
@@ -357,7 +358,7 @@ class TenderSectionsController extends Controller
                 throw ValidationException::withMessages(['purchase_method' => '请选择有效的部门自行采购方式。']);
             }
             if (! app(SelfPurchaseDepartments::class)->validId((int) $data['responsible_department_id'])
-                && (int) $data['responsible_department_id'] !== (int) $request->user()->department_id) {
+                && (int) $data['responsible_department_id'] !== $departmentId) {
                 throw ValidationException::withMessages(['responsible_department_id' => '请选择列表中的经费归口部门。']);
             }
             $data['responsible_department'] = DB::table('departments')->where('id', $data['responsible_department_id'])->value('name');

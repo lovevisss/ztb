@@ -45,12 +45,13 @@ class DepartmentHeadController extends Controller
                 ->get(['users.id', 'users.name', 'users.school_account', 'departments.name as department_name']),
             'events' => DB::table('department_head_assignment_events as events')
                 ->join('departments', 'departments.id', '=', 'events.department_id')
-                ->join('users as actors', 'actors.id', '=', 'events.actor_id')
+                ->leftJoin('users as actors', 'actors.id', '=', 'events.actor_id')
                 ->leftJoin('users as previous', 'previous.id', '=', 'events.old_user_id')
                 ->leftJoin('users as current', 'current.id', '=', 'events.new_user_id')
                 ->orderByDesc('events.id')->limit(30)
-                ->get(['departments.name as department_name', 'actors.name as actor_name',
-                    'previous.name as old_user_name', 'current.name as new_user_name', 'events.created_at']),
+                ->selectRaw("COALESCE(actors.name, '系统批量设置') as actor_name")
+                ->addSelect(['departments.name as department_name',
+                    'previous.name as old_user_name', 'current.name as new_user_name', 'events.created_at'])->get(),
             'filters' => ['search' => $search],
         ]);
     }

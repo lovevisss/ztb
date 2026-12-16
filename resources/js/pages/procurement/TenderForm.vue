@@ -23,6 +23,7 @@ const props = defineProps<{
     selfPurchase: boolean;
     responsibleDepartments: { id: number | null; label: string }[];
     applicantDepartmentId: number | null;
+    applicantDepartments?: { id: number; name: string }[];
     attachments: Attachment[];
     departmentAssigned: boolean;
     threshold: number;
@@ -74,6 +75,9 @@ onMounted(async () => {
     window.addEventListener('scroll', updateActiveSection, { passive: true });
 });
 onBeforeUnmount(() => window.removeEventListener('scroll', updateActiveSection));
+const applicantDepartments = computed(() => props.applicantDepartments ?? []);
+const selectedDepartment = ref(props.applicantDepartmentId ?? applicantDepartments.value[0]?.id ?? null);
+const applicantDepartmentError = ref('');
 const basic = useForm({
     section: 'basic', title: props.application?.title ?? '', category: props.application?.category ?? '',
     contact_phone: props.application ? (props.application.contact_phone ?? '') : (props.applicantPhone ?? ''), purchase_method: props.application?.purchase_method ?? (props.selfPurchase ? '' : '公开招标'),
@@ -84,7 +88,7 @@ const basic = useForm({
     usage_department_id: props.application?.usage_department_id ?? null as number | null,
     tender_requirements: Object.fromEntries(requirementKeys.map(key => [key, props.application?.tender_requirements?.[key] ?? ''])) as Record<RequirementKey, string>,
     procurement_requirements: props.application?.procurement_requirements ?? '', remarks: props.application?.remarks ?? '',
-    responsible_department_id: props.application?.responsible_department_id ?? props.applicantDepartmentId,
+    responsible_department_id: (props.application?.responsible_department_id ?? selectedDepartment.value) as number | null,
     reason_category: props.application?.reason_category ?? '', reason: props.application?.reason ?? '',
     has_furniture: props.application?.has_furniture ?? false,
     has_equipment_asset: props.application?.has_equipment_asset ?? false,
@@ -97,7 +101,11 @@ function citeTemplate(key: RequirementKey) {
     document.getElementById('requirement-' + key)?.focus();
 }
 const hasResponsibleDepartment = ref(Boolean(props.application?.responsible_department_id && props.application.responsible_department_id !== props.applicantDepartmentId));
-watch(hasResponsibleDepartment, (has) => { basic.responsible_department_id = has ? null : props.applicantDepartmentId; });
+watch(hasResponsibleDepartment, (has) => { basic.responsible_department_id = has ? null : selectedDepartment.value; });
+watch(selectedDepartment, (department) => {
+    applicantDepartmentError.value = '';
+    if (!hasResponsibleDepartment.value) basic.responsible_department_id = department;
+});
 watch(() => basic.is_special_purchase, (special) => {
     if (props.selfPurchase) return;
     basic.purchase_method = special ? '' : '公开招标';
@@ -288,6 +296,7 @@ function save(section: Tab | 'engineering') {
         },
         onError: (errors: Record<string, string>) => {
             resolved = true;
+            applicantDepartmentError.value = errors.applicant_department_id ?? '';
             saveFeedback.value[section] = { state: 'error', message: Object.values(errors)[0] ?? '保存失败，请检查输入后重试。', time: null };
         },
         onFinish: () => {
@@ -295,6 +304,9 @@ function save(section: Tab | 'engineering') {
         },
     };
     const base = props.selfPurchase ? '/procurement/applications' : '/procurement/tenders';
+    form.transform(data => !props.application && selectedDepartment.value !== null
+        ? { ...data, applicant_department_id: selectedDepartment.value }
+        : data);
     if (props.application) form.post(`${base}/${props.application.id}/sections`, options);
     else form.post(`${base}/sections`, options);
 }
@@ -449,7 +461,14 @@ async function importItems(event: Event) {
                 <div class="form-group"><h3>经办人信息</h3><div class="form-grid">
                     <div><span class="label">经办人</span><div class="field read-only-value">{{ applicantName }}</div></div>
                     <label><span class="label">经办人电话 <span class="required">*</span></span><input v-model="basic.contact_phone" class="field" type="tel" /><small class="error">{{ basic.errors.contact_phone }}</small></label>
-                    <div class="sm:col-span-2"><span class="label">经办人所在部门</span><div class="field read-only-value">{{ departmentName ?? '未关联部门' }}</div></div>
+                    <label v-if="!application && applicantDepartments.length > 1" class="sm:col-span-2">
+                        <span class="label">申请单位 <span class="required">*</span></span>
+                        <select v-model="selectedDepartment" class="field">
+                            <option v-for="department in applicantDepartments" :key="department.id" :value="department.id">{{ department.name }}</option>
+                        </select>
+                        <small v-if="applicantDepartmentError" class="error">{{ applicantDepartmentError }}</small>
+                    </label>
+                    <div v-else class="sm:col-span-2"><span class="label">申请单位</span><div class="field read-only-value">{{ departmentName ?? applicantDepartments[0]?.name ?? '未关联部门' }}</div></div>
                 </div></div>
                 <div class="form-group"><h3>采购属性</h3><div class="form-grid">
                     <label v-if="!selfPurchase"><span class="label">是否特殊采购</span><select v-model="basic.is_special_purchase" class="field"><option :value="false">否</option><option :value="true">是</option></select></label>

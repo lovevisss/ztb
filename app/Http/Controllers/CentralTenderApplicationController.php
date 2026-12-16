@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ProcurementApplication;
 use App\Models\ProcurementAttachment;
 use App\Services\ApprovalWorkflow;
+use App\Services\ProcurementApplicantDepartments;
 use App\Services\ProcurementThreshold;
 use App\Services\SelfPurchaseDepartments;
 use App\Services\TenderRequirements;
@@ -47,19 +48,19 @@ class CentralTenderApplicationController extends Controller
 
     public function store(Request $request, ApprovalWorkflow $workflow): RedirectResponse
     {
-        abort_if($request->user()->department_id === null, 422, '当前用户尚未关联部门');
+        $departmentId = app(ProcurementApplicantDepartments::class)->resolve($request);
 
         $data = $this->validatedData($request);
-        $this->validateSubmission($request, $data, $request->user()->department_id);
+        $this->validateSubmission($request, $data, $departmentId);
 
         $storedPaths = [];
         try {
-            $application = DB::transaction(function () use ($request, $data, $workflow, &$storedPaths) {
+            $application = DB::transaction(function () use ($request, $departmentId, $data, $workflow, &$storedPaths) {
                 $application = ProcurementApplication::create([
                     ...$data,
                     'application_form' => 'central_tender',
                     'applicant_id' => $request->user()->id,
-                    'department_id' => $request->user()->department_id,
+                    'department_id' => $departmentId,
                 ]);
                 $this->storeAttachments($request, $application, $storedPaths);
                 $this->submitIfRequested($request, $application, $workflow);
@@ -103,6 +104,9 @@ class CentralTenderApplicationController extends Controller
 
     private function form(Request $request, ?ProcurementApplication $application = null, bool $self = false): Response
     {
+        $departmentId = $application?->department_id ?? $request->user()->department_id;
+        $applicantDepartments = $application === null ? app(ProcurementApplicantDepartments::class)->options($request->user()) : collect();
+
         return Inertia::render('procurement/TenderForm', [
             'application' => $application,
             'selfPurchase' => $self,
@@ -110,12 +114,13 @@ class CentralTenderApplicationController extends Controller
             'attachments' => $application === null ? [] : ProcurementAttachment::query()
                 ->where('application_id', $application->id)->where('kind', '!=', 'engineering_bill')
                 ->get(['id', 'kind', 'original_name', 'size', 'mime_type']),
-            'departmentAssigned' => $request->user()->department_id !== null,
+            'departmentAssigned' => $departmentId !== null || $applicantDepartments->isNotEmpty(),
             'threshold' => ProcurementThreshold::CENTRAL_YUAN,
             'applicantName' => $request->user()->name,
             'applicantPhone' => $request->user()->mobile_phone,
-            'departmentName' => DB::table('departments')->where('id', $request->user()->department_id)->value('name'),
-            'applicantDepartmentId' => $request->user()->department_id,
+            'departmentName' => DB::table('departments')->where('id', $departmentId)->value('name'),
+            'applicantDepartmentId' => $departmentId,
+            'applicantDepartments' => $applicantDepartments,
             'departments' => DB::table('departments')
                 ->when(! $self, fn ($query) => $query
                     ->where(fn ($codes) => $codes->whereNotIn('external_code', self::HIDDEN_USAGE_DEPARTMENT_CODES)
