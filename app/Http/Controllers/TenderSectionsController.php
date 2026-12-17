@@ -298,13 +298,27 @@ class TenderSectionsController extends Controller
             ]),
             'budget' => $this->budgetData($request, $application),
             'attachments' => $request->validate([
-                'meeting_notice' => [$self ? 'prohibited' : 'nullable', ...ProcurementAttachment::DOCUMENT_RULES],
+                'meeting_notice' => $self ? ['prohibited'] : ['nullable', ...ProcurementAttachment::DOCUMENT_RULES],
                 'single_source_basis' => ['prohibited'],
                 'files' => ['nullable', 'array', 'max:10'],
-                'files.*' => ['file', 'mimes:pdf,doc,docx,xls,xlsx,png,jpg,jpeg', 'max:20480'],
+                'files.*' => ProcurementAttachment::DOCUMENT_RULES,
                 'delete_ids' => ['nullable', 'array'],
                 'delete_ids.*' => ['required', 'integer', 'distinct', Rule::exists('procurement_attachments', 'id')
                     ->where('application_id', $application?->id ?? -1)->whereIn('kind', ['other', 'meeting_notice'])],
+            ], [
+                'meeting_notice.prohibited' => '部门自行采购无需上传党政联席会抄告单，请移除该文件。',
+                'single_source_basis.prohibited' => '单一来源采购依据应由采购管理人员在审批时上传。',
+                'files.array' => '附件列表无效，请重新选择文件。',
+                'files.max' => '每次最多上传 10 个其他附件，请分批保存。',
+                'file' => ':attribute无效，请重新选择文件。',
+                'uploaded' => ':attribute上传失败，请检查文件大小后重试。',
+                'mimes' => ':attribute格式不支持，请选择 PDF、Word、Excel 或 PNG/JPG 文件。',
+                'max' => ':attribute超过 20 MB，请压缩后重新上传。',
+                'delete_ids.array' => '待删除附件列表无效，请重新选择。',
+                'delete_ids.*' => '待删除的附件无效或已删除，请刷新后重试。',
+            ], [
+                'meeting_notice' => '党政联席会抄告单',
+                'files.*' => '附件',
             ]),
         };
     }
@@ -466,7 +480,9 @@ class TenderSectionsController extends Controller
             foreach ($uploads as $index => $file) {
                 $path = $file->store('procurement/'.$application->id, 'local');
                 if ($path === false) {
-                    throw new \RuntimeException('附件存储失败');
+                    throw ValidationException::withMessages([
+                        $index === 'meeting_notice' ? 'meeting_notice' : "files.$index" => '附件保存失败，请稍后重试。',
+                    ]);
                 }
                 $paths[] = $path;
                 ProcurementAttachment::create([

@@ -189,6 +189,28 @@ function selectIndicator(indicator: Indicator) {
 const noticeInput = ref<HTMLInputElement | null>(null);
 const attachmentInput = ref<HTMLInputElement | null>(null);
 const attachmentForm = useForm<{ section: string; files: File[]; meeting_notice: File | null; delete_ids: number[] }>({ section: 'attachments', files: [], meeting_notice: null, delete_ids: [] });
+const isAttachmentError = (key: string) => /^(meeting_notice|files|delete_ids)(\.|$)/.test(key);
+const otherPageErrors = computed(() => Object.entries(page.props.errors ?? {}).filter(([key]) => !isAttachmentError(key)));
+const deletionError = computed(() => Object.entries(attachmentForm.errors).find(([key]) => key.startsWith('delete_ids'))?.[1]);
+async function locateAttachmentError() {
+    saveFeedback.value.attachments = { state: 'idle', message: '', time: null };
+    await nextTick();
+    const error = document.querySelector<HTMLElement>('#attachments [role="alert"]');
+    error?.scrollIntoView({ block: 'center' });
+}
+function validateAttachmentSizes() {
+    attachmentForm.clearErrors();
+    const limit = 20 * 1024 * 1024;
+    if (attachmentForm.meeting_notice && attachmentForm.meeting_notice.size > limit) {
+        attachmentForm.setError('meeting_notice', '党政联席会抄告单超过 20 MB，请压缩后重新上传。');
+    }
+    attachmentForm.files.forEach((file, index) => {
+        if (file.size > limit) {
+            attachmentForm.setError(`files.${index}`, `文件「${file.name}」超过 20 MB，请压缩后重新上传。`);
+        }
+    });
+    return !attachmentForm.hasErrors;
+}
 const catalogForm = useForm({ name: '', specification: '', unit: '', unit_price: 0, remarks: '' });
 const editingCatalogId = ref<number | null>(null);
 const selectedCatalog = ref<number | ''>('');
@@ -278,6 +300,10 @@ function deleteItem(index: number) {
 }
 function save(section: Tab | 'engineering') {
     if (activeSaving.value || !props.departmentAssigned) return;
+    if (section === 'attachments' && !validateAttachmentSizes()) {
+        void locateAttachmentError();
+        return;
+    }
     const form = section === 'basic' ? basic : section === 'items' ? itemForm : section === 'engineering' ? engineeringForm : section === 'budget' ? budgetForm : attachmentForm;
     let resolved = false;
     saveFeedback.value[section] = { state: 'saving', message: `${savedLabels[section]}保存中…`, time: null };
@@ -297,16 +323,33 @@ function save(section: Tab | 'engineering') {
         onError: (errors: Record<string, string>) => {
             resolved = true;
             applicantDepartmentError.value = errors.applicant_department_id ?? '';
-            saveFeedback.value[section] = { state: 'error', message: Object.values(errors)[0] ?? '保存失败，请检查输入后重试。', time: null };
+            if (section === 'attachments' && Object.keys(errors).some(isAttachmentError)) {
+                void locateAttachmentError();
+            } else {
+                saveFeedback.value[section] = { state: 'error', message: Object.values(errors)[0] ?? '保存失败，请检查输入后重试。', time: null };
+            }
+        },
+        onHttpException: ({ status }: { status: number }) => {
+            if (section !== 'attachments' || status !== 413) return;
+            resolved = true;
+            attachmentForm.setError('files', '本次上传总大小超过服务器限制，请分批保存或压缩文件后重试。');
+            void locateAttachmentError();
+            return false;
         },
         onFinish: () => {
             if (!resolved) saveFeedback.value[section] = { state: 'error', message: '保存未完成，请检查网络后重试。', time: null };
         },
     };
     const base = props.selfPurchase ? '/procurement/applications' : '/procurement/tenders';
-    form.transform(data => !props.application && selectedDepartment.value !== null
-        ? { ...data, applicant_department_id: selectedDepartment.value }
-        : data);
+    form.transform(data => {
+        const payload = { ...data };
+        if ('meeting_notice' in payload && !payload.meeting_notice) {
+            Reflect.deleteProperty(payload, 'meeting_notice');
+        }
+        return !props.application && selectedDepartment.value !== null
+            ? { ...payload, applicant_department_id: selectedDepartment.value }
+            : payload;
+    });
     if (props.application) form.post(`${base}/${props.application.id}/sections`, options);
     else form.post(`${base}/sections`, options);
 }
@@ -331,13 +374,21 @@ function submit() {
         return;
     }
     if (attachmentForm.meeting_notice || attachmentForm.delete_ids.length || attachmentForm.files.length) {
-        submissionErrors.value = ['附件有未保存的变更，请先保存附件。'];
-        scrollToSection('attachments');
+        if (!attachmentForm.hasErrors) {
+            attachmentForm.setError('files', '附件有未保存的变更，请先保存附件。');
+        }
+        void locateAttachmentError();
         return;
     }
     router.post(`${props.selfPurchase ? '/procurement/applications' : '/procurement/tenders'}/${props.application.id}/submit`, {}, {
         preserveScroll: true,
-        onError: (errors) => { submissionErrors.value = Object.values(errors).map(String); },
+        onError: ({ meeting_notice, ...errors }) => {
+            submissionErrors.value = Object.values(errors).map(String);
+            if (meeting_notice) {
+                attachmentForm.setError('meeting_notice', String(meeting_notice));
+                void locateAttachmentError();
+            }
+        },
     });
 }
 const submissionErrors = ref<string[]>([]);
@@ -368,10 +419,23 @@ function removeCatalog(id: number) {
     router.delete(`/procurement/catalog/${id}`, { preserveScroll: true });
 }
 function chooseFiles(event: Event) {
+    attachmentForm.clearErrors('files');
     attachmentForm.files.push(...Array.from((event.target as HTMLInputElement).files ?? []));
     (event.target as HTMLInputElement).value = '';
 }
+function removePendingFile(index: number) {
+    attachmentForm.files.splice(index, 1);
+    const remaining = Object.entries(attachmentForm.errors).flatMap(([key, message]) => {
+        if (key === 'files') return [];
+        if (!key.startsWith('files.')) return [[key, message]];
+        const position = Number(key.slice(6));
+        return position === index ? [] : [[`files.${position > index ? position - 1 : position}`, message]];
+    });
+    attachmentForm.clearErrors().setError(Object.fromEntries(remaining));
+}
 function toggleAttachmentDeletion(id: number) {
+    const keys = Object.keys(attachmentForm.errors).filter(key => key.startsWith('delete_ids'));
+    if (keys.length) attachmentForm.clearErrors(...keys as (keyof typeof attachmentForm.errors)[]);
     attachmentForm.delete_ids = attachmentForm.delete_ids.includes(id)
         ? attachmentForm.delete_ids.filter((fileId) => fileId !== id)
         : [...attachmentForm.delete_ids, id];
@@ -634,29 +698,31 @@ async function importItems(event: Event) {
         </section>
         <section id="attachments" class="panel">
             <h2 class="section-title">附件</h2>
-            <p class="mb-4 text-sm text-[var(--brand-muted)]">支持 PDF、Word、Excel 和 PNG/JPG 图片，单个文件不超过 20 MB。选择文件后请点击“保存附件”。</p>
-            <div v-if="needsNotice || attachmentForm.meeting_notice" class="mb-6 space-y-2 rounded-xl border border-[var(--brand-border)] p-4">
+            <p class="mb-4 text-sm text-[var(--brand-muted)]">支持 PDF、Word、Excel 和 PNG/JPG 图片，单个文件不超过 20 MB，每次最多上传 10 个其他附件。选择文件后请点击“保存附件”。</p>
+            <div v-if="needsNotice || attachmentForm.meeting_notice || attachmentForm.errors.meeting_notice" class="mb-6 space-y-2 rounded-xl border border-[var(--brand-border)] p-4">
                 <label class="block text-sm font-semibold">党政联席会抄告单 <span v-if="needsNotice" class="required">*</span>
-                    <input ref="noticeInput" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg" class="mt-2 block w-full text-sm" :disabled="activeSaving" @change="attachmentForm.meeting_notice = ($event.target as HTMLInputElement).files?.[0] ?? null" />
+                    <input ref="noticeInput" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg" class="mt-2 block w-full text-sm" :disabled="activeSaving" @change="attachmentForm.clearErrors('meeting_notice'); attachmentForm.meeting_notice = ($event.target as HTMLInputElement).files?.[0] ?? null" />
                 </label>
                 <p v-if="needsNotice" class="text-sm text-[var(--brand-muted)]">预算超过50万元，正式提交前须在此上传抄告单。{{ noticeSaved ? '已保存抄告单。' : '' }}</p>
-                <p v-if="attachmentForm.errors.meeting_notice" class="error">{{ attachmentForm.errors.meeting_notice }}</p>
+                <p v-if="attachmentForm.errors.meeting_notice" role="alert" class="error">{{ attachmentForm.errors.meeting_notice }}</p>
             </div>
             <p class="mb-2 text-sm font-semibold">其他附件（选填）</p>
             <input ref="attachmentInput" type="file" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg" class="sr-only" tabindex="-1" @change="chooseFiles" />
             <button type="button" class="action" :disabled="attachmentForm.processing || !departmentAssigned" @click="attachmentInput?.click()">选择文件上传</button>
             <p v-if="attachmentForm.files.length" class="mt-[var(--brand-space-16)] text-sm font-semibold text-[var(--brand-title)]">待上传文件</p>
             <ul v-if="attachmentForm.files.length" class="mt-[var(--brand-space-8)] divide-y divide-[var(--brand-border)] rounded-[var(--brand-radius-md)] border border-[var(--brand-border)] px-[var(--brand-space-16)]">
-                <li v-for="(file, index) in attachmentForm.files" :key="index" class="flex flex-wrap items-center justify-between gap-[var(--brand-space-8)] py-[var(--brand-space-8)] text-sm"><span class="min-w-0 break-all text-[var(--brand-body)]">{{ file.name }}</span><button type="button" class="text-[var(--brand-danger)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-danger)]" @click="attachmentForm.files.splice(index, 1)">移除</button></li>
+                <li v-for="(file, index) in attachmentForm.files" :key="index" class="flex flex-wrap items-center justify-between gap-[var(--brand-space-8)] py-[var(--brand-space-8)] text-sm"><span class="min-w-0 break-all text-[var(--brand-body)]">{{ file.name }}</span><button type="button" class="text-[var(--brand-danger)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-danger)]" :disabled="activeSaving" @click="removePendingFile(index)">移除</button>
+                    <p v-if="attachmentForm.errors[`files.${index}`]" role="alert" class="error w-full break-all">{{ attachmentForm.errors[`files.${index}`] }}</p>
+                </li>
             </ul>
-            <p class="error">{{ attachmentForm.errors.files }}</p>
+            <p v-if="attachmentForm.errors.files" role="alert" class="error">{{ attachmentForm.errors.files }}</p>
             <p v-if="attachments.length" class="mt-[var(--brand-space-24)] text-sm font-semibold text-[var(--brand-title)]">已上传附件</p>
             <ul v-if="attachments.length" class="mt-[var(--brand-space-8)] divide-y divide-[var(--brand-border)] rounded-[var(--brand-radius-md)] border border-[var(--brand-border)] px-[var(--brand-space-16)]"><li v-for="file in attachments" :key="file.id" class="flex flex-wrap items-center justify-between gap-[var(--brand-space-8)] py-[var(--brand-space-8)] text-sm"><span class="min-w-0 break-all" :class="attachmentForm.delete_ids.includes(file.id) ? 'text-[var(--brand-muted)] line-through' : 'text-[var(--brand-body)]'">{{ file.kind === 'meeting_notice' ? '党政联席会抄告单 · ' : file.kind === 'single_source_basis' ? '单一来源采购依据 · ' : '' }}{{ file.original_name }}</span><span class="flex items-center gap-[var(--brand-space-16)]"><span v-if="attachmentForm.delete_ids.includes(file.id)" class="text-[var(--brand-danger)]">待删除</span><a v-if="canPreviewAttachment(file.mime_type) && !attachmentForm.delete_ids.includes(file.id)" class="text-[var(--brand-primary)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-primary)]" :href="`/procurement/attachments/${file.id}/preview`" target="_blank" rel="noopener noreferrer">预览</a><a v-if="!attachmentForm.delete_ids.includes(file.id)" class="text-[var(--brand-primary)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-primary)]" :href="`/procurement/attachments/${file.id}/download`">下载</a><button v-if="['other', 'meeting_notice'].includes(file.kind)" type="button" :disabled="attachmentForm.processing" class="text-[var(--brand-danger)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-danger)]" @click="toggleAttachmentDeletion(file.id)">{{ attachmentForm.delete_ids.includes(file.id) ? '撤销' : '删除' }}</button></span></li></ul>
-            <p v-if="attachmentForm.errors.delete_ids" class="error">{{ attachmentForm.errors.delete_ids }}</p>
+            <p v-if="deletionError" role="alert" class="error">{{ deletionError }}</p>
             <button type="button" class="save" :disabled="activeSaving || !departmentAssigned" :aria-busy="attachmentForm.processing" @click="save('attachments')">{{ attachmentForm.processing ? '保存中…' : '保存附件' }}</button>
             <p v-if="saveFeedback.attachments.state !== 'idle'" role="status" aria-live="polite" class="mt-3 text-center text-sm" :class="feedbackClass('attachments')">{{ saveFeedback.attachments.message }}<span v-if="saveFeedback.attachments.time"> · {{ saveFeedback.attachments.time }}</span></p>
         </section>
-        <div v-if="Object.keys(page.props.errors ?? {}).length" class="mt-6 rounded border border-[var(--brand-danger)] p-4 text-sm text-[var(--brand-danger)]"><p v-for="(message, key) in page.props.errors" :key="key">{{ message }}</p></div>
+        <div v-if="otherPageErrors.length" class="mt-6 rounded border border-[var(--brand-danger)] p-4 text-sm text-[var(--brand-danger)]"><p v-for="[key, message] in otherPageErrors" :key="key">{{ message }}</p></div>
         <footer class="form-action-bar flex flex-wrap items-center justify-between gap-3 rounded-[var(--brand-radius-lg)] border border-[var(--brand-border)] bg-[var(--brand-card)] p-3 shadow-[var(--brand-shadow)] md:px-6">
             <div class="text-xs text-[var(--brand-muted)]"><p>当前模块：{{ tabs.find((entry) => entry.key === tab)?.label }} · {{ application ? '各模块分别保存' : '先保存任一模块以生成草稿' }}</p><p v-if="selfPurchase && total >= threshold" class="text-[var(--brand-warning)]">已达统一采购金额：¥{{ money(threshold) }}</p><p v-else-if="!selfPurchase && total < threshold" class="text-[var(--brand-warning)]">统一采购金额门槛：¥{{ money(threshold) }}</p></div>
             <div class="flex flex-wrap items-center gap-2"><Link href="/procurement/applications" class="action">返回申请列表</Link><button type="button" class="action" :disabled="activeSaving || !departmentAssigned" @click="saveCurrentSection">{{ activeSaving ? '保存中…' : '保存当前模块（草稿）' }}</button><button type="button" class="save mt-0" :disabled="activeSaving || !departmentAssigned || !application" @click="submit">提交审核</button></div>

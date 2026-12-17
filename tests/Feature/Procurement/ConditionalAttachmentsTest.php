@@ -92,6 +92,48 @@ class ConditionalAttachmentsTest extends TestCase
         $this->assertDatabaseCount('procurement_attachments', 0);
     }
 
+    public function test_self_purchase_accepts_empty_notice_and_can_replace_other_files(): void
+    {
+        $this->actingAs($this->owner)->post(route('procurement.applications.sections.create'), [
+            'section' => 'attachments', 'meeting_notice' => null,
+            'files' => [
+                UploadedFile::fake()->create('申请表.docx', 10, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+                UploadedFile::fake()->create('扫描件.pdf', 20, 'application/pdf'),
+            ],
+        ])->assertSessionHasNoErrors();
+        $files = DB::table('procurement_attachments')->orderBy('id')->get();
+        $this->assertSame(['申请表.docx', '扫描件.pdf'], $files->pluck('original_name')->all());
+        $this->assertSame(['other', 'other'], $files->pluck('kind')->all());
+        $url = route('procurement.applications.sections.update', $files[0]->application_id);
+        $this->post($url, [
+            'section' => 'attachments', 'meeting_notice' => UploadedFile::fake()->create('抄告单.pdf', 2, 'application/pdf'),
+        ])->assertSessionHasErrors(['meeting_notice' => '部门自行采购无需上传党政联席会抄告单，请移除该文件。']);
+        $this->post($url, [
+            'section' => 'attachments', 'delete_ids' => [$files[0]->id],
+            'files' => [UploadedFile::fake()->create('新版.pdf', 5, 'application/pdf')],
+        ])->assertSessionHasNoErrors();
+        Storage::disk('local')->assertMissing($files[0]->path)->assertExists($files[1]->path);
+        $this->assertDatabaseCount('procurement_attachments', 2);
+        $this->assertDatabaseHas('procurement_attachments', ['original_name' => '新版.pdf']);
+    }
+
+    public function test_attachment_errors_identify_invalid_files_in_chinese_before_saving(): void
+    {
+        $this->actingAs($this->owner)->post(route('procurement.tenders.sections.create'), [
+            'section' => 'attachments',
+            'meeting_notice' => UploadedFile::fake()->create('抄告单.pdf', 20481, 'application/pdf'),
+            'files' => [
+                UploadedFile::fake()->create('申请表.pdf', 20481, 'application/pdf'),
+                UploadedFile::fake()->create('说明.txt', 1, 'text/plain'),
+            ],
+        ])->assertSessionHasErrors([
+            'meeting_notice' => '党政联席会抄告单超过 20 MB，请压缩后重新上传。',
+            'files.0' => '附件超过 20 MB，请压缩后重新上传。',
+            'files.1' => '附件格式不支持，请选择 PDF、Word、Excel 或 PNG/JPG 文件。',
+        ]);
+        $this->assertDatabaseCount('procurement_attachments', 0);
+    }
+
     public function test_notice_depends_on_saved_total_and_real_file_even_on_resubmission(): void
     {
         $this->actingAs($this->owner);

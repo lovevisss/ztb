@@ -33,7 +33,7 @@ class ProcurementAttachment extends Model
             ->get()->contains(fn ($file) => Storage::disk($file->disk)->exists($file->path));
         if (! $available) {
             throw ValidationException::withMessages([
-                'meeting_notice' => '预算超过50万元，请上传并保存党政联席会抄告单。',
+                'meeting_notice' => '项目预算超过 50 万元，请在「附件 → 党政联席会抄告单」处上传并保存文件。',
             ]);
         }
     }
