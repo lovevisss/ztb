@@ -1,7 +1,7 @@
 @php
     $show = fn ($value) => filled($value) ? (string) $value : '—';
     $money = fn ($cents) => $cents === null ? '—' : number_format($cents / 100, 2);
-    $date = fn ($value) => $value ? \Illuminate\Support\Carbon::parse($value)->format('Y-m-d H:i') : '—';
+    $date = fn ($value) => $value ? \Illuminate\Support\Carbon::parse($value)->format('Y年m月d日 H:i') : '—';
     $roles = [
         'usage_department_head' => '使用部门负责人', 'department_head' => '申请部门负责人',
         'budget_director' => '经费负责人', 'procurement_head' => '采购管理部门领导',
@@ -10,99 +10,161 @@
         'tender_group_representative' => '招投标领导小组代表', 'responsible_department' => '归口部门负责人',
         'finance' => '财务人员', 'school_leader' => '校领导',
     ];
+    // Dompdf cannot split a table row. Allow breaks between bounded blocks of long text.
+    $blocks = static function ($value, int $columns = 34): array {
+        $result = [];
+        $linesPerBlock = 12;
+        $row = 0;
+        foreach (preg_split('/\R/u', (string) $value) as $line) {
+            foreach (mb_str_split($line, $columns) ?: [''] as $i => $part) {
+                $block = intdiv($row++, $linesPerBlock);
+                if (! isset($result[$block])) {
+                    $result[$block] = '';
+                } elseif ($i === 0) {
+                    $result[$block] .= "\n";
+                }
+                $result[$block] .= $part;
+            }
+        }
+        return $result;
+    };
+    $requirements = \App\Services\TenderRequirements::rows($application) ?: [
+        ['采购要求', $application->procurement_requirements], ['服务要求', $application->service_requirements],
+        ['验收标准', $application->acceptance_criteria],
+    ];
+    $details = [];
+    foreach ($requirements as [$label, $value]) {
+        if (filled($value)) {
+            $details[] = $label === '采购要求' ? $value : $label.'：'.$value;
+        }
+    }
+    $extra = [
+        ['使用部门', $usageDepartmentName, '经办人电话', $application->contact_phone],
+        ['项目负责人', $application->project_leader, '经费列支', $application->funding_source],
+    ];
 @endphp
 <!doctype html>
 <html lang="zh-CN">
 <head>
     <meta charset="utf-8">
     <style>
-        @font-face { font-family: 'Noto Sans SC'; src: url('{{ $fontUrl }}') format('truetype'); font-weight: normal; }
-        @font-face { font-family: 'Noto Sans SC'; src: url('{{ $fontUrl }}') format('truetype'); font-weight: bold; }
-        @page { margin: 17mm 15mm 18mm; }
-        body { font-family: 'Noto Sans SC', sans-serif; font-size: 10pt; color: #1f2937; line-height: 1.55; }
-        h1 { text-align: center; font-size: 17pt; margin: 0 0 4mm; color: #172339; }
-        h2 { font-size: 11pt; margin: 7mm 0 2mm; padding-bottom: 1.5mm; border-bottom: 1px solid #b5c1d1; color: #172339; page-break-after: avoid; }
-        p { margin: 0 0 2mm; }
-        .meta { text-align: center; margin-bottom: 5mm; color: #4e5267; }
+        @font-face { font-family: 'Noto Sans SC'; src: url('{{ $fontUrl }}') format('truetype'); }
+        @page { margin: 14mm 15mm 17mm; }
+        body { margin: 0; font-family: 'Noto Sans SC', sans-serif; font-size: 10.5pt; line-height: 1.2; color: black; }
+        h1 { text-align: center; font-size: 18pt; font-weight: bold; margin: 0 0 4mm; }
         table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-        th, td { border: 1px solid #9ca9b9; padding: 2mm 2.4mm; vertical-align: top; word-wrap: break-word; }
-        th { background: #edf2f8; font-weight: normal; text-align: left; }
+        th, td { border: 0.6pt solid black; padding: 2mm; vertical-align: middle; word-wrap: break-word; }
+        th { font-weight: normal; text-align: center; width: 20%; }
+        .meta td { border: none; padding: 0 0 2.5mm; }
+        .right { text-align: right; }
+        .items { font-size: 9.5pt; }
+        .items th, .items td { padding: 1.6mm 1mm; }
+        .items td { height: 7mm; }
+        .center { text-align: center; }
+        .text { white-space: pre-wrap; }
+        .role { font-size: 10pt; padding: 1mm; }
+        .opinion { min-height: 9mm; }
+        .signature { text-align: right; font-size: 9.5pt; }
+        .note { font-size: 9pt; margin-top: 2mm; }
+        .footer { position: fixed; bottom: -10mm; width: 100%; text-align: center; font-size: 9pt; }
+        .page:before { content: counter(page); }
         tr { page-break-inside: avoid; }
         thead { display: table-header-group; }
-        .label { background: #f5f7fa; width: 18%; }
-        .amount { text-align: right; white-space: nowrap; }
-        .text { white-space: pre-wrap; }
-        .note { color: #4e5267; font-size: 9pt; margin-top: 2mm; }
-        .footer { position: fixed; bottom: -11mm; width: 100%; text-align: center; font-size: 8pt; color: #697187; }
     </style>
 </head>
 <body>
-<div class="footer">{{ $application->project_number }} · 系统审批记录</div>
+<div class="footer">项目编号：{{ $show($application->project_number) }}　　第 {{ $attempt }} 轮审批　　第 <span class="page"></span> 页</div>
 <h1>{{ $application->application_form === 'central_tender' ? '统一招标采购申请审批表' : '部门自行采购申请审批表' }}</h1>
-<p class="meta">项目编号：{{ $show($application->project_number) }}　｜　第 {{ $attempt }} 轮审批　｜　提交时间：{{ $date($submittedAt) }}</p>
-
-<table>
-    <tr><td class="label">申报项目</td><td colspan="3">{{ $show($application->title) }}</td></tr>
-    <tr><td class="label">申请部门</td><td>{{ $show($departmentName) }}</td><td class="label">项目经办人</td><td>{{ $show($applicantName) }}</td></tr>
-    <tr><td class="label">使用部门</td><td>{{ $show($usageDepartmentName) }}</td><td class="label">经办人电话</td><td>{{ $show($application->contact_phone) }}</td></tr>
-    <tr><td class="label">项目预算</td><td>¥{{ $money($application->budget_cents) }}</td><td class="label">拟采购方式</td><td>{{ $show($application->purchase_method) }}</td></tr>
-    <tr><td class="label">项目负责人</td><td>{{ $show($application->project_leader) }}</td><td class="label">项目归属</td><td>{{ $show($application->category) }}</td></tr>
-    <tr><td class="label">经费列支</td><td>{{ $show($application->funding_source) }}</td><td class="label">归口部门</td><td>{{ $show($application->responsible_department) }}</td></tr>
+<table class="meta">
+    <tr><td style="width: 62%">申购部门：{{ $show($departmentName) }}</td><td class="right">申请日期：{{ $date($submittedAt) }}</td></tr>
 </table>
-
-<h2>经费明细</h2>
 <table>
-    <thead><tr><th style="width: 22%">经费代码</th><th>经费名称</th><th style="width: 20%">负责人</th><th style="width: 22%">使用金额（元）</th></tr></thead>
-    <tbody>
+    <tr><th>申报采购项目</th><td style="width: 30%">{{ $show($application->title) }}</td><th>项目经办人</th><td>{{ $show($applicantName) }}</td></tr>
+    <tr><th>项目预算</th><td>¥{{ $money($application->budget_cents) }}</td><th>项目归属</th><td>{{ $show($application->category) }}</td></tr>
     @forelse ($allocations as $allocation)
-        <tr><td>{{ $show($allocation->code) }}</td><td>{{ $show($allocation->name) }}</td><td>{{ $show($allocation->director) }}</td><td class="amount">{{ $money($allocation->amount_cents) }}</td></tr>
+        <tr>
+            <th>经费名称及代码</th>
+            <td colspan="3">{{ $show($allocation->name) }}（{{ $show($allocation->code) }}）　负责人：{{ $show($allocation->director) }}　¥{{ $money($allocation->amount_cents) }}</td>
+        </tr>
     @empty
-        <tr><td colspan="4">—</td></tr>
+        <tr><th>经费名称及代码</th><td colspan="3">—</td></tr>
     @endforelse
-    </tbody>
+    @if (filled($application->responsible_department))
+        <tr><th>归口部门</th><td colspan="3">{{ $application->responsible_department }}</td></tr>
+    @endif
+    @foreach ($extra as [$left, $a, $right, $b])
+        @if (filled($a) && filled($b))
+            <tr><th>{{ $left }}</th><td>{{ $a }}</td><th>{{ $right }}</th><td>{{ $b }}</td></tr>
+        @elseif (filled($a) || filled($b))
+            <tr><th>{{ filled($a) ? $left : $right }}</th><td colspan="3">{{ filled($a) ? $a : $b }}</td></tr>
+        @endif
+    @endforeach
+    <tr><th>采购方式</th><td colspan="3">{{ $show($application->purchase_method) }}</td></tr>
+    @if ($application->is_special_purchase)
+        @foreach ($blocks($application->special_purchase_reason) as $part)
+            <tr><th>特殊采购方式<br>申请理由</th><td class="text" colspan="3">{{ $part }}</td></tr>
+        @endforeach
+    @endif
 </table>
-
-<h2>{{ $application->category === '工程类' ? '工程信息' : '采购清单' }}</h2>
 @if ($application->category === '工程类')
     <table>
         @foreach ([['工程名称', $engineering?->project_name], ['项目建设内容', $engineering?->construction_content], ['项目概况', $engineering?->project_overview], ['项目工期要求', $engineering?->schedule_requirements], ['工程总造价', $engineering?->estimated_cost_cents === null ? null : '¥'.$money($engineering->estimated_cost_cents)]] as [$label, $value])
-            <tr><td class="label">{{ $label }}</td><td class="text">{{ $show($value) }}</td></tr>
+            @foreach ($blocks($show($value)) as $part)
+                <tr><th>{{ $label }}</th><td class="text">{{ $part }}</td></tr>
+            @endforeach
         @endforeach
     </table>
 @else
-    <table>
-        <thead><tr><th style="width: 7%">序号</th><th style="width: 17%">名称</th><th>技术参数</th><th style="width: 10%">数量</th><th style="width: 14%">单价（元）</th><th style="width: 14%">总价（元）</th><th style="width: 14%">备注</th></tr></thead>
+    <table class="items">
+        <thead><tr>
+            <th style="width: 6%">序号</th><th style="width: 14%">项目名称</th><th style="width: 28%">技术参数、配置</th>
+            <th style="width: 10%">数量</th><th style="width: 14%">单价（元）</th><th style="width: 14%">总价（元）</th><th style="width: 14%">备注</th>
+        </tr></thead>
         <tbody>
         @forelse ($items as $item)
-            <tr><td>{{ $loop->iteration }}</td><td>{{ $show($item->name) }}</td><td class="text">{{ $show($item->specification) }}</td><td>{{ $item->quantity }} {{ $item->unit }}</td><td class="amount">{{ $money($item->unit_price_cents) }}</td><td class="amount">{{ $money($item->total_cents) }}</td><td class="text">{{ $show($item->remarks) }}</td></tr>
+            @php
+                $names = $blocks($item->name, 6);
+                $specs = $blocks($item->specification, 12);
+                $remarks = $blocks($item->remarks, 6);
+                $count = max(count($names), count($specs), count($remarks));
+            @endphp
+            @for ($i = 0; $i < $count; $i++)
+                <tr>
+                    <td class="center">{{ $loop->iteration }}{{ $i ? '续' : '' }}</td>
+                    <td class="text">{{ $names[$i] ?? '' }}</td><td class="text">{{ $specs[$i] ?? '' }}</td>
+                    <td class="center">{{ $i ? '' : preg_replace('/\.?0+$/', '', number_format($item->quantity, 3, '.', '')).$item->unit }}</td>
+                    <td class="right">{{ $i ? '' : $money($item->unit_price_cents) }}</td>
+                    <td class="right">{{ $i ? '' : $money($item->total_cents) }}</td>
+                    <td class="text">{{ $remarks[$i] ?? '' }}</td>
+                </tr>
+            @endfor
         @empty
             <tr><td colspan="7">—</td></tr>
         @endforelse
         </tbody>
     </table>
 @endif
-
-<h2>采购要求与说明</h2>
 <table>
-    @php
-        $requirements = \App\Services\TenderRequirements::rows($application) ?: [
-            ['采购要求', $application->procurement_requirements], ['服务要求', $application->service_requirements],
-            ['验收标准', $application->acceptance_criteria],
-        ];
-    @endphp
-    @foreach ([...$requirements, ['采购理由', $application->reason], ['特殊采购方式理由', $application->special_purchase_reason], ['预算测算说明', $application->budget_basis_note], ['备注', $application->remarks]] as [$label, $value])
-        @if (filled($value)) <tr><td class="label">{{ $label }}</td><td class="text">{{ $value }}</td></tr> @endif
+    @foreach ([['采购要求', implode("\n", $details)], ['采购理由', $application->reason], ['预算测算说明', $application->budget_basis_note], ['备注', $application->remarks]] as [$label, $value])
+        @if (filled($value))
+            @foreach ($blocks($value) as $part)
+                <tr><th>{{ $label }}{{ $loop->first ? '' : '（续）' }}</th><td class="text">{{ $part }}</td></tr>
+            @endforeach
+        @endif
     @endforeach
-</table>
-
-<h2>审批意见</h2>
-<table>
-    <thead><tr><th style="width: 24%">审批节点</th><th>意见</th><th style="width: 18%">审批人</th><th style="width: 22%">处理时间</th></tr></thead>
-    <tbody>
     @foreach ($steps as $step)
-        <tr><td>{{ $roles[$step->role_code] ?? $step->role_code }}</td><td class="text">{{ $show($step->opinion) }}</td><td>{{ $show($step->assignee_name) }}</td><td>{{ $date($step->acted_at) }}</td></tr>
+        @foreach ($blocks($step->opinion) as $part)
+            <tr>
+                <th class="role">{{ $roles[$step->role_code] ?? $step->role_code }}<br>意见{{ $loop->first ? '' : '（续）' }}</th>
+                <td>
+                    <div class="opinion text">{{ $part }}</div>
+                    @if ($loop->last)
+                        <div class="signature">{{ $show($step->assignee_name) }}　{{ $date($step->acted_at) }}</div>
+                    @endif
+                </td>
+            </tr>
+        @endforeach
     @endforeach
-    </tbody>
 </table>
 @if ($skipped->isNotEmpty())
     <p class="note">同一审批人兼任的节点已跳过：{{ $skipped->implode('；') }}</p>

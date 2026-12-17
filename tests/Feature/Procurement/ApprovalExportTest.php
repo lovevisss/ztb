@@ -34,6 +34,45 @@ class ApprovalExportTest extends TestCase
         $this->view('procurement.approval-export', $data)->assertSee('旧要求');
     }
 
+    public function test_print_form_keeps_actual_signatures_and_continues_long_entries(): void
+    {
+        $application = new ProcurementApplication([
+            'application_form' => 'self_purchase', 'category' => '货物类',
+            'purchase_method' => '询价', 'special_purchase_reason' => '不适用的理由',
+        ]);
+        $data = [
+            'application' => $application, 'attempt' => 2, 'submittedAt' => '2026-11-11 09:59', 'fontUrl' => '',
+            'applicantName' => '经办人甲', 'departmentName' => '教务处', 'usageDepartmentName' => null,
+            'engineering' => null, 'skipped' => collect(['兼任节点']),
+            'allocations' => collect(['A01', 'B02'])->map(fn ($code) => (object) [
+                'code' => $code, 'name' => '专项经费', 'director' => '负责人甲', 'amount_cents' => 2000,
+            ]),
+            'items' => collect([(object) [
+                'name' => '设备', 'specification' => str_repeat('参数', 400).'参数末尾', 'remarks' => null,
+                'quantity' => '10.000', 'unit' => '台', 'unit_price_cents' => 400, 'total_cents' => 4000,
+            ]]),
+            'steps' => collect([(object) [
+                'role_code' => 'department_head', 'opinion' => null,
+                'assignee_name' => '审批人乙', 'acted_at' => '2026-11-12 10:30',
+            ]]),
+        ];
+        $this->view('procurement.approval-export', $data)
+            ->assertSeeInOrder(['部门自行采购申请审批表', 'A01', 'B02', '询价', '10台', '参数末尾', '申请部门负责人', '审批人乙', '2026年11月12日 10:30', '兼任节点'])
+            ->assertDontSee('不适用的理由')->assertDontSee('同意')->assertDontSee('资产管理部领导');
+
+        $application->application_form = 'central_tender';
+        $application->category = '工程类';
+        $application->is_special_purchase = true;
+        $application->special_purchase_reason = '特殊理由';
+        $data['engineering'] = (object) [
+            'project_name' => '维修工程', 'construction_content' => '墙面修复', 'project_overview' => null,
+            'schedule_requirements' => '三周', 'estimated_cost_cents' => 123400,
+        ];
+        $this->view('procurement.approval-export', $data)
+            ->assertSeeInOrder(['统一招标采购申请审批表', '特殊理由', '维修工程', '墙面修复', '三周', '1,234.00'])
+            ->assertDontSee('参数末尾');
+    }
+
     public function test_completed_round_exports_pdf_for_both_forms_and_later_states(): void
     {
         $department = DB::table('departments')->insertGetId(['name' => '信息技术部', 'created_at' => now(), 'updated_at' => now()]);
@@ -70,6 +109,7 @@ class ApprovalExportTest extends TestCase
                 $response = $this->actingAs($applicant)->get(route('procurement.applications.approval-export', $application));
                 $response->assertOk()->assertHeader('Content-Type', 'application/pdf');
                 $this->assertStringStartsWith('%PDF-', $response->getContent());
+                $this->assertSame(1, preg_match_all('~/Type\s*/Page\b~', $response->getContent()));
                 $this->actingAs($outsider)->get(route('procurement.applications.approval-export', $application))->assertForbidden();
             }
         }
