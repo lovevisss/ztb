@@ -97,7 +97,7 @@ class ApprovalWorkflowTest extends TestCase
         ]);
         $application = ProcurementApplication::create([
             'applicant_id' => $applicant->id, 'department_id' => $department,
-            'application_form' => 'self_purchase', 'purchase_type' => 'self_purchase',
+            'application_form' => 'central_tender', 'purchase_type' => 'central_tender',
             'title' => '测试项目', 'budget_cents' => 30000, 'status' => 'draft',
         ]);
         foreach ([['A', 'D001'], ['B', 'D002'], ['C', 'D002']] as [$code, $account]) {
@@ -116,6 +116,11 @@ class ApprovalWorkflowTest extends TestCase
         $steps = DB::table('approval_steps')->where('application_id', $application->id)->orderBy('position')->pluck('assignee_id')->all();
         $this->assertSame([$head->id, $otherDirector->id, $procurementHead->id, $manager->id, $assetHead->id, $supervisor->id, $group->id], $steps);
         $this->assertDatabaseCount('approval_events', 3);
+        $this->actingAs($applicant)->get(route('procurement.applications.show', $application->id))
+            ->assertInertia(fn ($page) => $page->has('steps', 7)->has('flowSteps', 9)
+                ->where('flowSteps.1.status', 'skipped')->where('flowSteps.1.assignee_name', $head->name)
+                ->where('flowSteps.2.assignee_id', $otherDirector->id)
+                ->where('flowSteps.3.status', 'skipped')->where('flowSteps.3.assignee_name', $otherDirector->name));
 
         $manualHead = $this->user($this->department('兼任人员所在部门'));
         DB::table('department_head_assignments')->insert([

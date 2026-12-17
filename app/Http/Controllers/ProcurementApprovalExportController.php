@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\ProcurementApplication;
+use App\Services\ApprovalTimeline;
 use App\Services\ProcurementAccess;
 use Dompdf\Dompdf;
 use Dompdf\Options;
@@ -22,30 +23,25 @@ class ProcurementApprovalExportController extends Controller
             ->leftJoin('users as assignees', 'assignees.id', '=', 'steps.assignee_id')
             ->where('steps.application_id', $application->id)->where('steps.attempt', $attempt)
             ->orderBy('steps.position')
-            ->get(['steps.role_code', 'steps.status', 'steps.opinion', 'steps.acted_at', 'assignees.name as assignee_name']);
+            ->get(['steps.id', 'steps.attempt', 'steps.role_code', 'steps.status', 'steps.opinion', 'steps.acted_at', 'assignees.name as assignee_name']);
         abort_if($steps->isEmpty() || $steps->contains(fn ($step) => $step->status !== 'approved'), 409, '该项目没有完整的通过审批记录。');
 
-        $submission = DB::table('approval_events')->where('application_id', $application->id)
-            ->whereIn('event', ['submitted', 'resubmitted'])->orderBy('id')->skip($attempt - 1)->first();
-        $nextSubmissionId = $submission === null ? null : DB::table('approval_events')
-            ->where('application_id', $application->id)->whereIn('event', ['submitted', 'resubmitted'])
-            ->where('id', '>', $submission->id)->orderBy('id')->value('id');
-        $skipped = $submission === null ? collect() : DB::table('approval_events')
-            ->where('application_id', $application->id)->where('event', 'duplicate_skipped')
-            ->where('id', '>', $submission->id)
-            ->when($nextSubmissionId !== null, fn ($query) => $query->where('id', '<', $nextSubmissionId))
-            ->orderBy('id')->pluck('details');
+        $events = DB::table('approval_events')->where('application_id', $application->id)
+            ->whereIn('event', ['submitted', 'resubmitted', 'duplicate_skipped', 'reassigned'])->orderBy('id')->get();
+        $submission = $events->whereIn('event', ['submitted', 'resubmitted'])->values()->get($attempt - 1);
+        $allocations = DB::table('procurement_budget_allocations')->where('application_id', $application->id)->orderBy('id')->get();
 
         $data = [
             'application' => $application,
             'applicantName' => DB::table('users')->where('id', $application->applicant_id)->value('name'),
             'departmentName' => DB::table('departments')->where('id', $application->department_id)->value('name'),
             'usageDepartmentName' => $application->usage_department_id === null ? null : DB::table('departments')->where('id', $application->usage_department_id)->value('name'),
-            'allocations' => DB::table('procurement_budget_allocations')->where('application_id', $application->id)->orderBy('id')->get(),
+            'responsibleDepartmentName' => $application->responsible_department
+                ?: ($application->responsible_department_id ? DB::table('departments')->where('id', $application->responsible_department_id)->value('name') : null),
+            'allocations' => $allocations,
             'items' => DB::table('procurement_line_items')->where('application_id', $application->id)->orderBy('position')->get(),
             'engineering' => DB::table('procurement_engineering_details')->where('application_id', $application->id)->first(),
-            'steps' => $steps,
-            'skipped' => $skipped,
+            'steps' => ApprovalTimeline::rows($application, $steps, $events, $allocations),
             'attempt' => $attempt,
             'submittedAt' => $submission?->created_at ?? $application->submitted_at,
             'fontUrl' => str_replace('\\', '/', base_path('resources/fonts/NotoSansSC-Regular.ttf')),

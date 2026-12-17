@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ApprovalStep;
 use App\Models\ProcurementApplication;
 use App\Models\ProcurementAttachment;
+use App\Services\ApprovalTimeline;
 use App\Services\ProcurementAccess;
 use App\Services\ProcurementArchiveMaterials;
 use App\Services\TenderRequirements;
@@ -87,6 +88,15 @@ class ApprovalController extends Controller
         $source = $application->source_application_id === null
             ? null : ProcurementApplication::query()->find($application->source_application_id);
 
+        $steps = DB::table('approval_steps')->leftJoin('users', 'users.id', '=', 'approval_steps.assignee_id')
+            ->where('approval_steps.application_id', $application->id)
+            ->orderBy('approval_steps.attempt')->orderBy('approval_steps.position')
+            ->get(['approval_steps.*', 'users.name as assignee_name']);
+        $events = DB::table('approval_events')->leftJoin('users', 'users.id', '=', 'approval_events.actor_id')
+            ->where('approval_events.application_id', $application->id)->orderBy('approval_events.id')
+            ->get(['approval_events.*', 'users.name as actor_name']);
+        $allocations = DB::table('procurement_budget_allocations')->where('application_id', $application->id)->orderBy('id')->get();
+
         return Inertia::render('procurement/ApprovalDetail', [
             'workflowReturnUrl' => $request->user()->hasAnyRole(['procurement_manager', 'system_admin'])
                 && $request->query('from') === 'workflow'
@@ -103,17 +113,13 @@ class ApprovalController extends Controller
                 'title' => $source->title,
                 'canView' => $access->canView($request->user(), $source),
             ],
-            'steps' => DB::table('approval_steps')->leftJoin('users', 'users.id', '=', 'approval_steps.assignee_id')
-                ->where('approval_steps.application_id', $application->id)
-                ->orderBy('approval_steps.attempt')->orderBy('approval_steps.position')
-                ->get(['approval_steps.*', 'users.name as assignee_name']),
-            'events' => DB::table('approval_events')->leftJoin('users', 'users.id', '=', 'approval_events.actor_id')
-                ->where('approval_events.application_id', $application->id)->orderBy('approval_events.id')
-                ->get(['approval_events.*', 'users.name as actor_name']),
+            'steps' => $steps,
+            'flowSteps' => ApprovalTimeline::rows($application, $steps, $events, $allocations),
+            'events' => $events,
             'attachments' => ProcurementAttachment::forDisplay($application->id),
             'lineItems' => DB::table('procurement_line_items')->where('application_id', $application->id)->orderBy('position')->get(),
             'engineering' => DB::table('procurement_engineering_details')->where('application_id', $application->id)->first(),
-            'budgetAllocations' => DB::table('procurement_budget_allocations')->where('application_id', $application->id)->get(),
+            'budgetAllocations' => $allocations,
             'usageDepartmentName' => $application->usage_department_id === null ? null : DB::table('departments')->where('id', $application->usage_department_id)->value('name'),
             'execution' => DB::table('procurement_executions')->where('application_id', $application->id)->first(),
             'canArchive' => $application->status === 'execution_completed' && $access->canExecute($request->user(), $application),

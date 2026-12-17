@@ -2,14 +2,6 @@
     $show = fn ($value) => filled($value) ? (string) $value : '—';
     $money = fn ($cents) => $cents === null ? '—' : number_format($cents / 100, 2);
     $date = fn ($value) => $value ? \Illuminate\Support\Carbon::parse($value)->format('Y年m月d日 H:i') : '—';
-    $roles = [
-        'usage_department_head' => '使用部门负责人', 'department_head' => '申请部门负责人',
-        'budget_director' => '经费负责人', 'procurement_head' => '采购管理部门领导',
-        'procurement_manager' => '采购管理人员', 'asset_head' => '资产管理部领导',
-        'asset_manager' => '资产管理员', 'supervising_leader' => '经费分管院领导',
-        'tender_group_representative' => '招投标领导小组代表', 'responsible_department' => '归口部门负责人',
-        'finance' => '财务人员', 'school_leader' => '校领导',
-    ];
     // Dompdf cannot split a table row. Allow breaks between bounded blocks of long text.
     $blocks = static function ($value, int $columns = 34): array {
         $result = [];
@@ -38,9 +30,14 @@
             $details[] = $label === '采购要求' ? $value : $label.'：'.$value;
         }
     }
+    $departments = new \App\Services\ApprovalExportDepartments(
+        $application, $steps, $departmentName, $usageDepartmentName,
+        $responsibleDepartmentName ?? $application->responsible_department,
+    );
     $extra = [
-        ['使用部门', $usageDepartmentName, '经办人电话', $application->contact_phone],
-        ['项目负责人', $application->project_leader, '经费列支', $application->funding_source],
+        ['需求部门', $departments->demand, '归口管理部门', $departments->responsible],
+        ['经办人电话', $application->contact_phone, '项目负责人', $application->project_leader],
+        ['经费列支', $application->funding_source, null, null],
     ];
 @endphp
 <!doctype html>
@@ -65,7 +62,6 @@
         .role { font-size: 10pt; padding: 1mm; }
         .opinion { min-height: 9mm; }
         .signature { text-align: right; font-size: 9.5pt; }
-        .note { font-size: 9pt; margin-top: 2mm; }
         .footer { position: fixed; bottom: -10mm; width: 100%; text-align: center; font-size: 9pt; }
         .page:before { content: counter(page); }
         tr { page-break-inside: avoid; }
@@ -74,7 +70,7 @@
 </head>
 <body>
 <div class="footer">项目编号：{{ $show($application->project_number) }}　　第 {{ $attempt }} 轮审批　　第 <span class="page"></span> 页</div>
-<h1>{{ $application->application_form === 'central_tender' ? '统一招标采购申请审批表' : '部门自行采购申请审批表' }}</h1>
+<h1>{{ ($application->application_form ?? $application->purchase_type) === 'central_tender' ? '统一招标采购申请审批表' : '部门自行采购申请审批表' }}</h1>
 <table class="meta">
     <tr><td style="width: 62%">申购部门：{{ $show($departmentName) }}</td><td class="right">申请日期：{{ $date($submittedAt) }}</td></tr>
 </table>
@@ -89,9 +85,6 @@
     @empty
         <tr><th>经费名称及代码</th><td colspan="3">—</td></tr>
     @endforelse
-    @if (filled($application->responsible_department))
-        <tr><th>归口部门</th><td colspan="3">{{ $application->responsible_department }}</td></tr>
-    @endif
     @foreach ($extra as [$left, $a, $right, $b])
         @if (filled($a) && filled($b))
             <tr><th>{{ $left }}</th><td>{{ $a }}</td><th>{{ $right }}</th><td>{{ $b }}</td></tr>
@@ -152,10 +145,24 @@
             @endforeach
         @endif
     @endforeach
-    @foreach ($steps as $step)
-        @foreach ($blocks($step->opinion) as $part)
+    @foreach ($departments->rows($steps) as $step)
+        @php($role = $departments->label($step->role_code))
+        @if (($step->status ?? null) === 'missing')
+            <tr><th class="role">{{ $role }}<br>意见</th><td>未记录</td></tr>
+            @continue
+        @endif
+        @if (isset($step->reason))
+            @php($reason = isset($step->source_role) ? '与'.$departments->label($step->source_role).'为同一审批人，无需重复审批' : $step->reason)
             <tr>
-                <th class="role">{{ $roles[$step->role_code] ?? $step->role_code }}<br>意见{{ $loop->first ? '' : '（续）' }}</th>
+                <th class="role">{{ $role }}</th>
+                <td>{{ $step->assignee_name }}　{{ $step->result }}（{{ $reason }}）</td>
+            </tr>
+            @continue
+        @endif
+        @php($opinion = ($step->status ?? null) === 'approved' && ! preg_match('/\S/u', (string) $step->opinion) ? '同意' : $step->opinion)
+        @foreach ($blocks($opinion) as $part)
+            <tr>
+                <th class="role">{{ $role }}<br>意见{{ $loop->first ? '' : '（续）' }}</th>
                 <td>
                     <div class="opinion text">{{ $part }}</div>
                     @if ($loop->last)
@@ -166,8 +173,5 @@
         @endforeach
     @endforeach
 </table>
-@if ($skipped->isNotEmpty())
-    <p class="note">同一审批人兼任的节点已跳过：{{ $skipped->implode('；') }}</p>
-@endif
 </body>
 </html>

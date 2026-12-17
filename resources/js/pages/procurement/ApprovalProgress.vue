@@ -23,7 +23,7 @@ const search = ref(props.filters.search);
 const roleLabel: Record<string, string> = {
     department_head: '部门负责人', usage_department_head: '使用部门负责人',
     procurement_manager: '采购管理部门', responsible_department: '归口部门',
-    finance: '财务人员', school_leader: '校领导',
+    budget_director: '经费负责人', finance: '财务负责人', school_leader: '校领导',
 };
 const statusLabel: Record<string, string> = {
     submitted: '审批中', returned: '退回修改', rejected: '已驳回',

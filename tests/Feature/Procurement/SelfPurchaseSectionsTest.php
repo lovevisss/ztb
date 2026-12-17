@@ -30,7 +30,7 @@ class SelfPurchaseSectionsTest extends TestCase
         $department = $this->department('会计学院');
         $responsible = $this->department('信息技术部、实验室建设管理办公室');
         $applicant = User::factory()->create(['department_id' => $department]);
-        $head = User::factory()->create(['department_id' => $department]);
+        $head = User::factory()->create(['department_id' => $department, 'school_account' => 'SELF-HEAD']);
         $responsibleHead = User::factory()->create(['department_id' => $responsible]);
         $manager = User::factory()->create(['department_id' => $department]);
         $finance = User::factory()->create(['department_id' => $department]);
@@ -51,7 +51,7 @@ class SelfPurchaseSectionsTest extends TestCase
             'created_at' => now(), 'updated_at' => now(),
         ]);
         $indicator = DB::table('budget_indicators')->insertGetId([
-            'source_id' => 'self-test', 'source' => 'school_source', 'code' => 'S001', 'name' => '测试经费',
+            'source_id' => 'self-test', 'charge_sno' => 'SELF-HEAD', 'source' => 'school_source', 'code' => 'S001', 'name' => '测试经费',
             'status' => '1', 'created_at' => now(), 'updated_at' => now(),
         ]);
 
@@ -253,6 +253,78 @@ class SelfPurchaseSectionsTest extends TestCase
             $response->assertRedirect()->assertSessionHasNoErrors();
         }
         $this->assertSame($needsLeader, DB::table('approval_steps')->where('application_id', $id)->where('role_code', 'supervising_leader')->exists());
+    }
+
+    public function test_directors_follow_allocation_order_and_only_distinct_people_receive_tasks(): void
+    {
+        $people = $this->setupPeople();
+        $id = $this->draft($people, 40000);
+        $allocations = [['budget_indicator_id' => $people['indicator'], 'amount' => 10000]];
+        foreach (['D1', 'D2'] as $account) {
+            User::factory()->create(['school_account' => $account, 'name' => $account]);
+        }
+        foreach (['D2', 'D1', 'D2'] as $i => $account) {
+            $indicator = DB::table('budget_indicators')->insertGetId([
+                'source_id' => 'fund-'.$i, 'source' => 'school_source', 'name' => '经费'.$i,
+                'charge_sno' => $account, 'status' => '1',
+            ]);
+            $allocations[] = ['budget_indicator_id' => $indicator, 'amount' => 10000];
+        }
+        $this->post(route('procurement.applications.sections.update', $id), [
+            'section' => 'budget', 'allocations' => $allocations,
+        ])->assertSessionHasNoErrors();
+        $this->post(route('procurement.applications.sections.submit', $id))->assertSessionHasNoErrors();
+        $this->get(route('procurement.applications.show', $id))->assertInertia(fn ($page) => $page
+            ->has('steps', 5)->has('flowSteps', 7)
+            ->where('flowSteps.1.status', 'skipped')->where('flowSteps.1.reason', '与部门负责人为同一审批人，无需重复审批')
+            ->where('flowSteps.2.assignee_name', 'D2')->where('flowSteps.3.assignee_name', 'D1')
+            ->where('flowSteps.4.status', 'skipped')->where('flowSteps.4.assignee_name', 'D2')
+            ->where('flowSteps.5.role_code', 'procurement_manager')->where('flowSteps.6.role_code', 'finance'));
+        $tasks = DB::table('approval_steps')->where('application_id', $id)->orderBy('position')->get();
+        foreach ($tasks as $task) {
+            $this->assertDatabaseHas('approval_steps', ['id' => $task->id, 'status' => 'pending']);
+            $this->actingAs(User::findOrFail($task->assignee_id))->post(route('procurement.approvals.decide', $task->id),
+                ['action' => 'approve'])->assertSessionHasNoErrors();
+        }
+        $this->assertDatabaseHas('procurement_applications', ['id' => $id, 'status' => 'approved']);
+        $this->actingAs($people['applicant'])->get(route('procurement.applications.approval-export', $id))->assertOk();
+    }
+
+    public function test_invalid_director_blocks_submission_without_creating_tasks(): void
+    {
+        $people = $this->setupPeople();
+        $id = $this->draft($people, 10000);
+        User::factory()->create(['school_account' => 'DISABLED', 'is_active' => false]);
+        foreach ([null, 'UNKNOWN', 'DISABLED'] as $account) {
+            DB::table('procurement_budget_allocations')->where('application_id', $id)->update(['charge_sno' => $account]);
+            $this->post(route('procurement.applications.sections.submit', $id))->assertSessionHasErrors([
+                'allocations' => '经费「测试经费」的负责人缺少有效工号或系统账号。',
+            ]);
+        }
+        $this->assertDatabaseCount('approval_steps', 0);
+        $this->assertDatabaseHas('procurement_applications', ['id' => $id, 'status' => 'draft']);
+    }
+
+    public function test_legacy_round_displays_missing_role_and_recorded_skip_without_new_tasks(): void
+    {
+        $people = $this->setupPeople();
+        $id = $this->draft($people, 10000);
+        $this->post(route('procurement.applications.sections.submit', $id))->assertSessionHasNoErrors();
+        DB::table('approval_events')->where('application_id', $id)->where('event', 'duplicate_skipped')->update([
+            'skip_context' => null, 'details' => 'asset_manager：与 department_head 为同一审批人，已跳过',
+        ]);
+        DB::table('procurement_budget_allocations')->where('application_id', $id)->update(['director' => '原负责人']);
+        $this->get(route('procurement.applications.show', $id))->assertInertia(fn ($page) => $page
+            ->has('steps', 3)->has('flowSteps', 5)
+            ->where('flowSteps.1.result', '原流程未设置')->where('flowSteps.1.assignee_name', '原负责人')
+            ->where('flowSteps.2.role_code', 'asset_manager')->where('flowSteps.2.result', '已跳过')
+            ->where('flowSteps.2.assignee_name', $people['head']->name));
+        $this->assertDatabaseCount('approval_steps', 3);
+        app(ApprovalWorkflow::class)->start(ProcurementApplication::findOrFail($id));
+        $this->get(route('procurement.applications.show', $id))->assertInertia(fn ($page) => $page
+            ->has('steps', 6)->has('flowSteps', 9)
+            ->where('flowSteps.1.assignee_name', '未记录')->where('flowSteps.1.result', '原流程未设置')
+            ->where('flowSteps.6.attempt', 2)->where('flowSteps.6.result', '已跳过'));
     }
 
     public function test_finance_steps_are_serial_and_approval_does_not_archive_the_project(): void

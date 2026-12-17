@@ -40,20 +40,7 @@ class ApprovalWorkflow
             }
             $resolved[] = ['role_code' => 'department_head', 'assignee_id' => $this->departmentHead($application->department_id, '申请部门')];
 
-            $allocations = DB::table('procurement_budget_allocations')->where('application_id', $application->id)
-                ->orderBy('id')->get(['name', 'charge_sno']);
-            if ($allocations->isEmpty()) {
-                throw ValidationException::withMessages(['allocations' => '请先填写经费代码及金额明细。']);
-            }
-            foreach ($allocations as $allocation) {
-                $account = trim((string) $allocation->charge_sno);
-                $userId = $account === '' ? null : DB::table('users')->where('school_account', $account)
-                    ->where('is_active', true)->value('id');
-                if ($userId === null) {
-                    throw ValidationException::withMessages(['allocations' => "经费「{$allocation->name}」的负责人缺少有效工号或系统账号。"]);
-                }
-                $resolved[] = ['role_code' => 'budget_director', 'assignee_id' => (int) $userId];
-            }
+            array_push($resolved, ...$this->budgetDirectors($application));
             foreach (['procurement_head', 'procurement_manager', 'asset_head'] as $role) {
                 $configured = DB::table('approval_template_steps')->where('template_id', $template->id)
                     ->where('role_code', $role)->value('assignee_id');
@@ -87,26 +74,26 @@ class ApprovalWorkflow
             $resolved[] = ['role_code' => 'tender_group_representative', 'assignee_id' => (int) $representative];
         }
 
+        $attempt = $application->approval_attempt + 1;
         $seen = [];
         $skipped = [];
-        $resolved = array_values(array_filter($resolved, function (array $step) use (&$seen, &$skipped, $application) {
+        $tasks = [];
+        foreach ($resolved as $index => $step) {
+            $person = $step['assignee_id'];
             // A prior decision in another role cannot supply the manager's mandatory evidence.
-            if ($application->purchase_method === '单一来源' && $step['role_code'] === 'procurement_manager') {
-                $seen[$step['assignee_id']] = $step['role_code'];
-
-                return true;
+            $requiresEvidence = $application->purchase_method === '单一来源' && $step['role_code'] === 'procurement_manager';
+            if (isset($seen[$person]) && ! $requiresEvidence) {
+                $skipped[] = $step + [
+                    'attempt' => $attempt, 'position' => $index + 1,
+                    'source_role' => $seen[$person]['role_code'],
+                    'source_position' => $seen[$person]['position'],
+                ];
+                continue;
             }
-            if (isset($seen[$step['assignee_id']])) {
-                $skipped[] = $step['role_code'].'：与 '.$seen[$step['assignee_id']].' 为同一审批人，已跳过';
+            $seen[$person] = ['role_code' => $step['role_code'], 'position' => $index + 1];
+            $tasks[] = $step;
+        }
 
-                return false;
-            }
-            $seen[$step['assignee_id']] = $step['role_code'];
-
-            return true;
-        }));
-
-        $attempt = $application->approval_attempt + 1;
         $application->update([
             'status' => 'submitted',
             'approval_template_id' => $template->id,
@@ -114,7 +101,7 @@ class ApprovalWorkflow
             'submitted_at' => now(),
         ]);
 
-        foreach ($resolved as $index => $step) {
+        foreach ($tasks as $index => $step) {
             DB::table('approval_steps')->insert([
                 'application_id' => $application->id,
                 'template_id' => $template->id,
@@ -136,10 +123,16 @@ class ApprovalWorkflow
             'created_at' => now(),
             'updated_at' => now(),
         ]);
-        foreach ($skipped as $detail) {
+        if (! $skipped) {
+            return;
+        }
+        $names = DB::table('users')->whereIn('id', array_column($skipped, 'assignee_id'))->pluck('name', 'id');
+        foreach ($skipped as $context) {
+            $context['assignee_name'] = $names[$context['assignee_id']] ?? '未记录';
             DB::table('approval_events')->insert([
                 'application_id' => $application->id, 'actor_id' => $application->applicant_id,
-                'event' => 'duplicate_skipped', 'details' => $detail,
+                'event' => 'duplicate_skipped', 'details' => ApprovalTimeline::label($context['role_code']).'：'.ApprovalTimeline::reason($context['source_role']),
+                'skip_context' => json_encode($context, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
                 'created_at' => now(), 'updated_at' => now(),
             ]);
         }
@@ -168,9 +161,33 @@ class ApprovalWorkflow
         return (int) $id;
     }
 
+    private function budgetDirectors(ProcurementApplication $application): array
+    {
+        $steps = [];
+        $allocations = DB::table('procurement_budget_allocations')->where('application_id', $application->id)
+            ->orderBy('id')->get(['name', 'charge_sno']);
+        if ($allocations->isEmpty()) {
+            throw ValidationException::withMessages(['allocations' => '请先填写经费代码及金额明细。']);
+        }
+        $accounts = $allocations->map(fn ($allocation) => trim((string) $allocation->charge_sno))->unique();
+        $users = DB::table('users')->where('is_active', true)->whereIn('school_account', $accounts)
+            ->pluck('id', 'school_account');
+        foreach ($allocations as $allocation) {
+            $account = trim((string) $allocation->charge_sno);
+            $userId = $account === '' ? null : $users->get($account);
+            if ($userId === null) {
+                throw ValidationException::withMessages(['allocations' => "经费「{$allocation->name}」的负责人缺少有效工号或系统账号。"]);
+            }
+            $steps[] = ['role_code' => 'budget_director', 'assignee_id' => (int) $userId];
+        }
+
+        return $steps;
+    }
+
     private function selfPurchaseSteps(ProcurementApplication $application, int $templateId): array
     {
         $steps = [['role_code' => 'department_head', 'assignee_id' => $this->departmentHead($application->department_id, '申请部门')]];
+        array_push($steps, ...$this->budgetDirectors($application));
         $responsible = $application->responsible_department_id ?? $application->department_id;
         $assetResponsible = $responsible !== $application->department_id
             && app(SelfPurchaseDepartments::class)->isAssetDepartment($responsible);
@@ -240,7 +257,7 @@ class ApprovalWorkflow
             'procurement_manager' => '采购管理人员',
             'asset_head' => '资产管理部领导',
             'asset_manager' => '资产管理员',
-            'finance' => '计划财务部',
+            'finance' => '财务负责人',
             default => $roleCode,
         };
     }

@@ -4,7 +4,7 @@ import { computed, reactive } from 'vue';
 import WorkflowDiagram from './WorkflowDiagram.vue';
 import { canPreviewAttachment } from '@/lib/procurement-attachment';
 
-type FlowNode = { key: string; label: string; state: 'done' | 'active' | 'waiting' | 'stopped'; time?: string | null; timeLabel?: string | null; person?: string | null; personLabel?: string | null; result?: string | null; note?: string | null };
+type FlowNode = { key: string; label: string; state: 'done' | 'active' | 'waiting' | 'stopped' | 'recorded'; reason?: string; time?: string | null; timeLabel?: string | null; person?: string | null; personLabel?: string | null; result?: string | null; note?: string | null };
 
 type Application = {
     id: number;
@@ -73,6 +73,14 @@ const props = defineProps<{
         canView: boolean;
     } | null;
     steps: Step[];
+    flowSteps: (Step | {
+        attempt: number;
+        role_code: string;
+        status: 'skipped' | 'unset';
+        assignee_name: string;
+        result: string;
+        reason: string;
+    })[];
     events: Event[];
     attachments: Attachment[];
     lineItems: { id: number; name: string; specification: string | null; quantity: number; unit: string | null; unit_price_cents: number; total_cents: number; remarks: string | null }[];
@@ -186,8 +194,8 @@ const roleLabel: Record<string, string> = {
     asset_manager: '资产管理员',
     supervising_leader: '经费分管院领导',
     tender_group_representative: '招投标领导小组代表',
-    responsible_department: '归口部门',
-    finance: '财务人员',
+    responsible_department: '归口部门负责人',
+    finance: '财务负责人',
     school_leader: '校领导',
 };
 const statusLabel: Record<string, string> = {
@@ -236,13 +244,23 @@ const flowRounds = computed(() => {
             time: submissions[index]?.created_at ?? null, timeLabel: '提交时间',
             person: props.applicantName ?? '未指定', personLabel: '申请人', result: '已提交',
         }];
-        for (const step of steps) nodes.push({
-            key: String(step.id), label: roleLabel[step.role_code] ?? step.role_code,
-            state: step.status === 'approved' ? 'done' : step.status === 'pending' ? 'active' : ['returned', 'rejected'].includes(step.status) ? 'stopped' : 'waiting',
-            time: step.acted_at, timeLabel: '处理时间', person: step.assignee_name ?? '未指定', personLabel: '审批人',
-            result: step.status === 'cancelled' ? '未进入（流程终止）' : statusLabel[step.status] ?? step.status,
-            note: step.opinion,
-        });
+        for (const step of props.flowSteps.filter(row => row.attempt === attempt)) {
+            const label = roleLabel[step.role_code] ?? step.role_code;
+            if ('reason' in step) {
+                nodes.push({
+                    key: `record-${attempt}-${nodes.length}`, label, state: 'recorded',
+                    person: step.assignee_name, personLabel: '审批人', result: step.result, reason: step.reason,
+                });
+                continue;
+            }
+            nodes.push({
+                key: String(step.id), label,
+                state: step.status === 'approved' ? 'done' : step.status === 'pending' ? 'active' : ['returned', 'rejected'].includes(step.status) ? 'stopped' : 'waiting',
+                time: step.acted_at, timeLabel: '处理时间', person: step.assignee_name ?? '未指定', personLabel: '审批人',
+                result: step.status === 'cancelled' ? '未进入（流程终止）' : statusLabel[step.status] ?? step.status,
+                note: step.opinion,
+            });
+        }
         nodes.push({
             key: `end-${attempt}`, label: terminal ? statusLabel[terminal.status] ?? terminal.status : withdrawn ? '已撤回' : '审批通过',
             state: terminal || withdrawn ? 'stopped' : complete ? 'done' : 'waiting',
