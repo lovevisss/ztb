@@ -86,6 +86,13 @@ function save(applicationForm: string) {
                 <h2 class="font-sans text-xl text-[var(--brand-title)]">
                     {{ item.label }}
                 </h2>
+                <p
+                    v-if="item.code === 'self_purchase'"
+                    class="mt-[var(--brand-space-16)] text-sm text-[var(--brand-muted)]"
+                >
+                    申请预算低于 1
+                    万元时，采购合同、结果公告和采购过程文件可选上传。
+                </p>
                 <el-checkbox-group
                     v-model="selections[item.code]"
                     :disabled="!canEdit"

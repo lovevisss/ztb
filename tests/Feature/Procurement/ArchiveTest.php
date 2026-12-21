@@ -4,6 +4,7 @@ namespace Tests\Feature\Procurement;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
@@ -77,6 +78,45 @@ class ArchiveTest extends TestCase
         $this->assertDatabaseHas('procurement_applications', ['id' => $completed, 'status' => 'execution_completed']);
     }
 
+    public function test_small_self_purchase_only_requires_materials_outside_the_budget_exemption(): void
+    {
+        Storage::fake('local');
+        $applicant = $this->user('信息中心');
+        $id = $this->application($applicant);
+        DB::table('procurement_applications')->where('id', $id)->update(['budget_cents' => 8_400_00]);
+        DB::table('procurement_executions')->where('application_id', $id)->update(['actual_amount_cents' => 8_400_00]);
+        DB::table('procurement_archive_rules')->where('application_form', 'self_purchase')
+            ->whereIn('kind', ['result_announcement', 'acceptance'])->update(['required' => true]);
+
+        $this->actingAs($applicant)->get(route('procurement.executions.show', $id))
+            ->assertInertia(fn ($page) => $page->where('missingArchiveMaterials', ['acceptance']));
+        $this->post(route('procurement.archives.store', $id))->assertSessionHasErrors('materials');
+
+        $acceptance = $this->attachment($id, $applicant, 'acceptance');
+        $process = $this->attachment($id, $applicant, 'purchase_process');
+        $this->get(route('procurement.applications.show', $id))
+            ->assertInertia(fn ($page) => $page->where('missingArchiveMaterials', []));
+        $this->post(route('procurement.archives.store', $id))
+            ->assertRedirect(route('procurement.archives.show', $id))->assertSessionHasNoErrors();
+
+        $archive = DB::table('procurement_archives')->where('application_id', $id)->first();
+        $this->assertSame(['acceptance'], json_decode($archive->required_kinds_snapshot, true));
+        $this->assertEqualsCanonicalizing([$acceptance, $process], json_decode($archive->attachment_ids_snapshot, true));
+    }
+
+    public function test_self_purchase_at_the_budget_threshold_requires_configured_materials_even_with_a_lower_actual_amount(): void
+    {
+        Storage::fake('local');
+        $applicant = $this->user('信息中心');
+        $id = $this->application($applicant);
+        DB::table('procurement_applications')->where('id', $id)->update(['budget_cents' => 10_000_00]);
+        DB::table('procurement_executions')->where('application_id', $id)->update(['actual_amount_cents' => 8_400_00]);
+
+        $this->actingAs($applicant)->get(route('procurement.executions.show', $id))
+            ->assertInertia(fn ($page) => $page->where('missingArchiveMaterials', ['contract', 'purchase_process']));
+        $this->post(route('procurement.archives.store', $id))->assertSessionHasErrors('materials');
+    }
+
     public function test_complete_archive_is_read_only_and_preserves_history_and_private_attachments(): void
     {
         Storage::fake('local');
@@ -106,6 +146,92 @@ class ArchiveTest extends TestCase
         $this->actingAs($applicant)->post(route('procurement.archives.store', $id))->assertForbidden();
         $this->actingAs($applicant)->put(route('procurement.executions.save', $id), ['intent' => 'draft'])->assertForbidden();
         $this->assertDatabaseHas('approval_events', ['application_id' => $id, 'details' => '原始审批记录']);
+    }
+
+    public function test_archive_displays_approval_rounds_and_operations_in_plain_language(): void
+    {
+        $this->travelTo(Carbon::parse('2026-11-05 09:10:00'));
+        Storage::fake('local');
+        $applicant = $this->user('信息中心');
+        $original = $this->user('资产处');
+        $approver = $this->user('采购处');
+        $original->update(['name' => '张三']);
+        $approver->update(['name' => '李四']);
+        $id = $this->application($applicant);
+        $template = DB::table('approval_templates')->where('purchase_type', 'self_purchase')->value('id');
+        $first = DB::table('approval_steps')->insertGetId([
+            'application_id' => $id, 'template_id' => $template, 'attempt' => 1, 'position' => 1,
+            'role_code' => 'department_head', 'assignee_id' => $original->id, 'status' => 'returned',
+            'opinion' => '请补充说明', 'acted_at' => '2026-11-04 09:00:00',
+        ]);
+        $second = DB::table('approval_steps')->insertGetId([
+            'application_id' => $id, 'template_id' => $template, 'attempt' => 2, 'position' => 1,
+            'role_code' => 'old_role', 'assignee_id' => $approver->id, 'status' => 'approved',
+            'opinion' => '同意', 'acted_at' => '2026-11-04 11:00:00',
+        ]);
+
+        DB::table('approval_events')->insert([
+            ['application_id' => $id, 'step_id' => $first, 'actor_id' => $original->id,
+                'event' => 'returned', 'details' => '请补充说明', 'created_at' => '2026-11-04 09:00:00'],
+            ['application_id' => $id, 'step_id' => null, 'actor_id' => $applicant->id,
+                'event' => 'resubmitted', 'details' => '第 2 轮审批，流程版本 1', 'created_at' => '2026-11-04 10:00:00'],
+            ['application_id' => $id, 'step_id' => $second, 'actor_id' => $applicant->id,
+                'event' => 'reassigned', 'details' => "审批人由 {$original->id} 调整为 {$approver->id}", 'created_at' => '2026-11-04 10:00:00'],
+            ['application_id' => $id, 'step_id' => $second, 'actor_id' => $applicant->id,
+                'event' => 'reassigned', 'details' => "审批人由 999999 调整为 {$approver->id}", 'created_at' => '2026-11-04 10:01:00'],
+            ['application_id' => $id, 'step_id' => $second, 'actor_id' => $approver->id,
+                'event' => 'approved', 'details' => "审批人由 {$original->id} 调整为 {$approver->id}", 'created_at' => '2026-11-04 11:00:00'],
+            ['application_id' => $id, 'step_id' => null, 'actor_id' => $applicant->id,
+                'event' => 'old_action', 'details' => null, 'created_at' => '2026-11-04 11:01:00'],
+        ]);
+        DB::table('procurement_execution_events')->insert([
+            ['application_id' => $id, 'actor_id' => $applicant->id, 'event' => 'completed',
+                'details' => null, 'created_at' => '2026-11-05 09:00:00'],
+            ['application_id' => $id, 'actor_id' => $applicant->id, 'event' => 'executor_assigned',
+                'details' => "执行人由  调整为 {$approver->id}", 'created_at' => '2026-11-04 14:00:00'],
+            ['application_id' => $id, 'actor_id' => $approver->id, 'event' => 'draft_saved',
+                'details' => null, 'created_at' => '2026-11-04 17:00:00'],
+        ]);
+        foreach (['contract', 'purchase_process'] as $kind) {
+            $this->attachment($id, $applicant, $kind);
+        }
+
+        $this->actingAs($applicant)->post(route('procurement.archives.store', $id))->assertSessionHasNoErrors();
+        $this->get(route('procurement.archives.show', $id))->assertInertia(fn ($page) => $page
+            ->has('approvalRounds', 2)
+            ->where('approvalRounds.0.attempt', 1)
+            ->where('approvalRounds.0.steps.0.role', '部门负责人')
+            ->where('approvalRounds.0.steps.0.result', '已退回修改')
+            ->where('approvalRounds.0.steps.0.acted_at', '2026-11-04 09:00:00')
+            ->where('approvalRounds.0.steps.0.opinion', '请补充说明')
+            ->where('approvalRounds.1.attempt', 2)
+            ->where('approvalRounds.1.steps.0.role', '审批环节')
+            ->where('approvalRounds.1.steps.0.assignee_name', '李四')
+            ->where('approvalEvents.0.actor_name', '张三')
+            ->where('approvalEvents.1.label', '重新提交')
+            ->where('approvalEvents.2.details', '审批人由张三调整为李四')
+            ->where('approvalEvents.3.details', '审批人由姓名未记录调整为李四')
+            ->where('approvalEvents.4.details', "审批人由 {$original->id} 调整为 {$approver->id}")
+            ->where('approvalEvents.5.label', '其他审批操作')
+            ->where('executionEvents.0.details', '指定李四为执行人')
+            ->where('executionEvents.1.label', '保存采购结果草稿')
+            ->where('executionEvents.2.label', '保存采购结果')
+            ->where('executionEvents.3.label', '归档办结')
+            ->where('executionEvents.3.details', null));
+    }
+
+    public function test_archive_can_display_an_empty_historical_record(): void
+    {
+        $applicant = $this->user('信息中心');
+        $id = $this->application($applicant);
+        DB::table('procurement_applications')->where('id', $id)->update(['status' => 'archived']);
+        DB::table('procurement_archives')->insert([
+            'application_id' => $id, 'archived_by' => $applicant->id, 'archived_at' => now(),
+            'required_kinds_snapshot' => '[]', 'attachment_ids_snapshot' => '[]',
+        ]);
+
+        $this->actingAs($applicant)->get(route('procurement.archives.show', $id))
+            ->assertInertia(fn ($page) => $page->has('approvalRounds', 0)->has('approvalEvents', 0)->has('executionEvents', 0));
     }
 
     public function test_attachment_preview_allows_browser_formats_only_for_authorized_users(): void

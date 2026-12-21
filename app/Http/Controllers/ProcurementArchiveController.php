@@ -5,17 +5,18 @@ namespace App\Http\Controllers;
 use App\Models\ProcurementApplication;
 use App\Models\ProcurementAttachment;
 use App\Services\ProcurementAccess;
+use App\Services\ProcurementArchiveHistory;
+use App\Services\ProcurementArchiveMaterials;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class ProcurementArchiveController extends Controller
 {
-    public function show(Request $request, ProcurementApplication $application, ProcurementAccess $access): Response
+    public function show(Request $request, ProcurementApplication $application, ProcurementAccess $access, ProcurementArchiveHistory $history): Response
     {
         abort_unless($application->status === 'archived' && $access->canView($request->user(), $application), 403);
 
@@ -23,31 +24,23 @@ class ProcurementArchiveController extends Controller
             'application' => $application,
             'archive' => DB::table('procurement_archives')->where('application_id', $application->id)->first(),
             'execution' => DB::table('procurement_executions')->where('application_id', $application->id)->first(),
-            'approvalSteps' => DB::table('approval_steps')->where('application_id', $application->id)->orderBy('attempt')->orderBy('position')->get(),
-            'approvalEvents' => DB::table('approval_events')->where('application_id', $application->id)->orderBy('id')->get(),
-            'executionEvents' => DB::table('procurement_execution_events')->where('application_id', $application->id)->orderBy('id')->get(),
+            ...$history->forDisplay($application->id),
             'attachments' => ProcurementAttachment::forDisplay($application->id),
         ]);
     }
 
-    public function store(Request $request, ProcurementApplication $application, ProcurementAccess $access): RedirectResponse
+    public function store(Request $request, ProcurementApplication $application, ProcurementAccess $access, ProcurementArchiveMaterials $materials): RedirectResponse
     {
         abort_unless($application->status === 'execution_completed' && $access->canExecute($request->user(), $application), 403);
 
-        DB::transaction(function () use ($request, $application, $access) {
+        DB::transaction(function () use ($request, $application, $access, $materials) {
             $locked = ProcurementApplication::query()->lockForUpdate()->findOrFail($application->id);
             abort_unless($locked->status === 'execution_completed' && $access->canExecute($request->user(), $locked), 403);
             $executionComplete = DB::table('procurement_executions')->where('application_id', $locked->id)
                 ->where('status', 'completed')->exists();
             abort_unless($executionComplete, 403);
 
-            $requiredKinds = DB::table('procurement_archive_rules')
-                ->where('application_form', $locked->application_form)->where('required', true)
-                ->orderBy('id')->pluck('kind')->all();
-            $attachments = DB::table('procurement_attachments')->where('application_id', $locked->id)->get();
-            $available = $attachments->filter(fn ($file) => Storage::disk($file->disk)->exists($file->path));
-            $presentKinds = $available->pluck('kind')->unique()->all();
-            $missing = array_values(array_diff($requiredKinds, $presentKinds));
+            ['requiredKinds' => $requiredKinds, 'missingKinds' => $missing, 'attachmentIds' => $attachmentIds] = $materials->inspect($locked);
             if ($missing !== []) {
                 $labels = [
                     'contract' => '采购合同', 'result_announcement' => '结果公告', 'acceptance' => '验收材料',
@@ -62,7 +55,7 @@ class ProcurementArchiveController extends Controller
                 'application_id' => $locked->id,
                 'archived_by' => $request->user()->id,
                 'required_kinds_snapshot' => json_encode($requiredKinds, JSON_UNESCAPED_UNICODE),
-                'attachment_ids_snapshot' => json_encode($available->pluck('id')->all()),
+                'attachment_ids_snapshot' => json_encode($attachmentIds),
                 'archived_at' => now(), 'created_at' => now(), 'updated_at' => now(),
             ]);
             $locked->update(['status' => 'archived']);
