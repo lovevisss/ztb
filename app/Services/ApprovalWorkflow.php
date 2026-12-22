@@ -169,16 +169,17 @@ class ApprovalWorkflow
         if ($allocations->isEmpty()) {
             throw ValidationException::withMessages(['allocations' => '请先填写经费代码及金额明细。']);
         }
-        $accounts = $allocations->map(fn ($allocation) => trim((string) $allocation->charge_sno))->unique();
-        $users = DB::table('users')->where('is_active', true)->whereIn('school_account', $accounts)
-            ->pluck('id', 'school_account');
-        foreach ($allocations as $allocation) {
-            $account = trim((string) $allocation->charge_sno);
-            $userId = $account === '' ? null : $users->get($account);
-            if ($userId === null) {
-                throw ValidationException::withMessages(['allocations' => "经费「{$allocation->name}」的负责人缺少有效工号或系统账号。"]);
+        foreach (BudgetDirectors::resolve($allocations) as $index => $directors) {
+            if (! $directors->resolved()) {
+                $name = $allocations[$index]->name;
+                $message = count($directors->userIds) > 1
+                    ? "经费「{$name}」有负责人未匹配到有效账号，请联系系统管理员核对负责人工号。"
+                    : "经费「{$name}」的负责人缺少有效工号或系统账号。";
+                throw ValidationException::withMessages(['allocations' => $message]);
             }
-            $steps[] = ['role_code' => 'budget_director', 'assignee_id' => (int) $userId];
+            foreach ($directors->userIds as $userId) {
+                $steps[] = ['role_code' => 'budget_director', 'assignee_id' => (int) $userId];
+            }
         }
 
         return $steps;

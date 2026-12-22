@@ -128,8 +128,8 @@ function saveMapping() {
 
         <section id="budget-indicators" class="mt-[var(--brand-space-32)] rounded-[var(--brand-radius-lg)] border border-[var(--brand-border)] bg-[var(--brand-card)] p-[var(--brand-space-24)] shadow-sm">
             <h2 class="text-xl font-semibold text-[var(--brand-title)]">经费负责人来源</h2>
-            <p class="mt-2 text-sm text-[var(--brand-body)]">经费负责人按申请所选预算指标的负责人工号匹配，无全局指定人。当前同步预算指标 {{ budgetIndicatorSummary.total }} 条，其中 {{ budgetIndicatorSummary.unresolved }} 条未匹配到有效系统账号。</p>
-            <p class="mt-2 text-sm text-[var(--brand-muted)]">如提交时提示经费负责人无效，请核对该预算指标的负责人工号并重新同步预算数据。</p>
+            <p class="mt-2 text-sm text-[var(--brand-body)]">经费负责人由所选预算指标确定。多位负责人按工号列出的顺序依次审批，同一人无需重复审批。</p>
+            <p class="mt-2 text-sm text-[var(--brand-muted)]">已同步 {{ budgetIndicatorSummary.total }} 条预算指标，其中 {{ budgetIndicatorSummary.unresolved }} 条存在负责人工号缺失或账号无效的情况。请在“系统管理 → 经费同步”中核对。</p>
         </section>
     </main>
 </template>

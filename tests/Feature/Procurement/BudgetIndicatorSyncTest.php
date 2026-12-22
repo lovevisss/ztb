@@ -140,6 +140,53 @@ class BudgetIndicatorSyncTest extends TestCase
             ->where('listing.data.0.charge_sno', 'A001'));
     }
 
+    public function test_director_accounts_are_matched_individually_and_errors_count_once_per_indicator(): void
+    {
+        $admin = User::factory()->create(['school_account' => '20140508']);
+        DB::table('role_user')->insert([
+            'user_id' => $admin->id,
+            'role_id' => DB::table('roles')->where('code', 'system_admin')->value('id'),
+        ]);
+        User::factory()->create(['school_account' => '20020075']);
+        User::factory()->create(['school_account' => '001']);
+        User::factory()->create(['school_account' => 'OFF', 'is_active' => false]);
+        foreach ([
+            ['A', '甲,乙', '20140508,20020075'],
+            ['B', '乙，甲', '20020075， 20140508'],
+            ['C', '甲,,甲,丙', ' 20140508 , ,20140508，　001 '],
+            ['D', '甲,丁', '20140508,OFF'],
+            ['E', '多人', 'UNKNOWN,OFF'],
+            ['F', null, ' ,， '],
+            ['G', null, null],
+        ] as [$code, $director, $accounts]) {
+            DB::table('budget_indicators')->insert([
+                'source_id' => $code, 'source' => 'school_source', 'code' => $code, 'name' => $code,
+                'director' => $director, 'charge_sno' => $accounts, 'status' => '1',
+            ]);
+        }
+
+        $this->actingAs($admin)->get(route('admin.budget-indicators.index'))->assertInertia(fn ($page) => $page
+            ->where('summary.unresolved', 4)
+            ->where('listing.data.0.resolved', true)
+            ->where('listing.data.0.directors', [
+                ['name' => '甲', 'account' => '20140508', 'resolved' => true],
+                ['name' => '乙', 'account' => '20020075', 'resolved' => true],
+            ])
+            ->where('listing.data.1.resolved', true)
+            ->where('listing.data.1.directors.0.account', '20020075')
+            ->where('listing.data.2.resolved', true)->has('listing.data.2.directors', 2)
+            ->where('listing.data.2.directors.1.name', '丙')->where('listing.data.2.directors.1.account', '001')
+            ->where('listing.data.3.resolved', false)->where('listing.data.3.directors.0.resolved', true)
+            ->where('listing.data.3.directors.1.resolved', false)
+            ->where('listing.data.4.directors.0.name', null)
+            ->where('listing.data.5.directors', [])->where('listing.data.6.directors', []));
+        $this->get(route('approval-assignees.index'))->assertInertia(fn ($page) => $page
+            ->where('budgetIndicatorSummary.unresolved', 4));
+
+        $this->actingAs(User::factory()->create())->getJson(route('procurement.budgets.index'))
+            ->assertOk()->assertJsonMissingPath('data.0.charge_sno')->assertJsonMissingPath('data.0.directors');
+    }
+
     public function test_sync_counts_changes_once_and_keeps_application_snapshots(): void
     {
         $source = DB::connection('school_source')->table('t_ejxyybt_jfdmb');

@@ -145,6 +145,18 @@ class ApprovalWorkflowTest extends TestCase
         } catch (\Illuminate\Validation\ValidationException $exception) {
             $this->assertArrayHasKey('allocations', $exception->errors());
         }
+
+        $additional = $this->user($department);
+        $additional->update(['school_account' => 'D003']);
+        DB::table('procurement_budget_allocations')->where('application_id', $application->id)
+            ->where('code', 'B')->update(['charge_sno' => 'D003， D002,D003']);
+        app(ApprovalWorkflow::class)->start($application->fresh());
+        $this->assertSame([$head->id, $additional->id, $otherDirector->id], DB::table('approval_steps')
+            ->where('application_id', $application->id)->where('attempt', 3)->where('role_code', 'budget_director')
+            ->orderBy('position')->pluck('assignee_id')->all());
+        $this->assertSame([$otherDirector->id], DB::table('approval_steps')
+            ->where('application_id', $application->id)->where('attempt', 1)->where('role_code', 'budget_director')
+            ->pluck('assignee_id')->all());
     }
 
     public function test_missing_head_error_names_usage_or_applicant_department(): void

@@ -326,6 +326,31 @@ class SelfPurchaseSectionsTest extends TestCase
         $this->actingAs($people['applicant'])->get(route('procurement.applications.approval-export', $id))->assertOk();
     }
 
+    public function test_multi_director_snapshot_requires_all_accounts_and_routes_in_source_order(): void
+    {
+        $people = $this->setupPeople();
+        $second = User::factory()->create(['school_account' => '20020075', 'is_active' => false]);
+        $first = User::factory()->create(['school_account' => '20140508']);
+        $indicator = DB::table('budget_indicators')->where('id', $people['indicator']);
+        $indicator->update(['charge_sno' => '20140508, 20020075，20140508,,SELF-HEAD']);
+        $id = $this->draft($people, 10000);
+        $indicator->update(['charge_sno' => 'SELF-HEAD']);
+        $submit = route('procurement.applications.sections.submit', $id);
+        $this->post($submit)->assertSessionHasErrors([
+            'allocations' => '经费「测试经费」有负责人未匹配到有效账号，请联系系统管理员核对负责人工号。',
+        ]);
+        $this->assertDatabaseCount('approval_steps', 0);
+        $this->assertDatabaseHas('procurement_applications', ['id' => $id, 'status' => 'draft']);
+
+        $second->update(['is_active' => true]);
+        $this->post($submit)->assertSessionHasNoErrors();
+        $this->assertSame([$first->id, $second->id], DB::table('approval_steps')
+            ->where('application_id', $id)->where('role_code', 'budget_director')
+            ->orderBy('position')->pluck('assignee_id')->all());
+        $this->assertSame(1, DB::table('approval_events')->where('application_id', $id)
+            ->where('event', 'duplicate_skipped')->count());
+    }
+
     public function test_invalid_director_blocks_submission_without_creating_tasks(): void
     {
         $people = $this->setupPeople();

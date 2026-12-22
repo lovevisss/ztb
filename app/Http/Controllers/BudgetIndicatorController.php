@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Console\Commands\SyncBudgetIndicators;
+use App\Services\BudgetDirectors;
 use App\Services\BudgetIndicators;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -83,11 +84,10 @@ class BudgetIndicatorController extends Controller
         }
         $page = $query->orderBy('name')->orderBy('id')->paginate(25);
         if ($admin) {
-            $accounts = DB::table('users')->where('is_active', true)
-                ->whereIn('school_account', $page->getCollection()->pluck('charge_sno')->filter()->unique())
-                ->pluck('school_account')->flip();
-            $page->through(function ($row) use ($accounts) {
-                $row->resolved = $accounts->has($row->charge_sno);
+            $directors = BudgetDirectors::resolve($page->getCollection());
+            $page->through(function ($row, $index) use ($directors) {
+                $row->resolved = $directors[$index]->resolved();
+                $row->directors = $directors[$index]->forDisplay($row->director);
 
                 return $row;
             });

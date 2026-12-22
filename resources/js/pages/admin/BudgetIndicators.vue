@@ -8,11 +8,14 @@ type Indicator = {
     code: string;
     name: string;
     director: string | null;
-    charge_sno: string | null;
+    directors: {
+        name: string | null;
+        account: string;
+        resolved: boolean;
+    }[];
     department_code: string | null;
     department_name: string | null;
     status: string | null;
-    resolved: boolean;
 };
 
 const props = defineProps<{
@@ -198,13 +201,37 @@ function synchronize() {
                                     '未记录'
                                 }}
                             </td>
-                            <td>{{ row.director || '未记录' }}</td>
                             <td>
-                                {{ row.charge_sno || '未记录' }}
+                                <template v-if="row.directors[0]?.name != null">
+                                    <div
+                                        v-for="person in row.directors"
+                                        :key="person.account"
+                                        class="whitespace-nowrap"
+                                        :class="{ 'pb-4': !person.resolved }"
+                                    >
+                                        {{ person.name || '未记录' }}
+                                    </div>
+                                </template>
+                                <span v-else>{{
+                                    row.director || '未记录'
+                                }}</span>
+                            </td>
+                            <td class="whitespace-nowrap tabular-nums">
+                                <div
+                                    v-for="person in row.directors"
+                                    :key="person.account"
+                                >
+                                    {{ person.account }}
+                                    <span
+                                        v-if="!person.resolved"
+                                        class="block text-xs leading-4 text-[var(--brand-warning)]"
+                                        >未匹配到有效账号</span
+                                    >
+                                </div>
                                 <span
-                                    v-if="!row.resolved"
-                                    class="block text-xs text-[var(--brand-warning)]"
-                                    >未匹配到有效账号</span
+                                    v-if="!row.directors.length"
+                                    class="text-xs text-[var(--brand-warning)]"
+                                    >未记录负责人工号</span
                                 >
                             </td>
                             <td>

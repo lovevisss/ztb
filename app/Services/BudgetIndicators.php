@@ -11,15 +11,17 @@ class BudgetIndicators
     {
         $school = DB::table('budget_indicators')->where('source', 'school_source');
         $counts = (clone $school)->selectRaw("COUNT(*) as total, COUNT(CASE WHEN status = '1' THEN 1 END) as active, MAX(updated_at) as latest")->first();
+        $unresolved = 0;
+        $school->select('id', 'charge_sno')->chunkById(1000, function (Collection $rows) use (&$unresolved) {
+            $unresolved += BudgetDirectors::resolve($rows)->reject->resolved()->count();
+        });
 
         return [
             'total' => (int) $counts->total,
             'active' => (int) $counts->active,
             'inactive' => $counts->total - $counts->active,
             'lastSyncedAt' => $counts->latest,
-            'unresolved' => $school->whereNotExists(fn ($query) => $query->selectRaw('1')->from('users')
-                ->whereColumn('users.school_account', 'budget_indicators.charge_sno')
-                ->where('users.is_active', true))->count(),
+            'unresolved' => $unresolved,
         ];
     }
 
