@@ -11,11 +11,11 @@ type RequirementKey = keyof typeof guide;
 const requirementKeys = Object.keys(guide) as RequirementKey[];
 type Item = { name: string; specification: string; quantity: number; unit_price: number; unit: string; remarks: string };
 type SavedItem = { name: string; specification: string | null; quantity: number; unit_price_cents: number; unit: string | null; remarks: string | null };
-type Indicator = { id: number; code: string | null; name: string; director: string | null; department_code: string | null; department_name: string | null; status: string | null; available_cents: number | null };
+type Indicator = { id: number; code: string | null; name: string; director: string | null; department_code?: string | null; department_name?: string | null; status: string | null; version: string };
 type CatalogItem = { id: number; name: string; specification: string | null; unit: string | null; unit_price_cents: number; remarks: string | null };
 type Application = { tender_requirements: Partial<Record<RequirementKey, string | null>> | null; id: number; status: string; project_number: string | null; title: string | null; category: string | null; contact_phone: string | null; purchase_method: string | null; is_special_purchase: boolean; special_purchase_reason: string | null; is_non_expenditure: boolean; has_usage_department: boolean; usage_department_id: number | null; procurement_requirements: string | null; remarks: string | null; budget_basis_note: string | null; budget_cents: number | null; responsible_department_id: number | null; reason_category: string | null; reason: string | null; has_furniture: boolean; has_equipment_asset: boolean };
 type Attachment = { kind: string; id: number; original_name: string; size: number; mime_type: string | null };
-type Allocation = { budget_indicator_id: number; amount_cents: number; code: string | null; name: string; director: string | null };
+type Allocation = { budget_indicator_id: number; amount_cents: number; code: string | null; name: string; director: string | null; version: string };
 type Engineering = { project_name: string | null; construction_content: string | null; project_overview: string | null; schedule_requirements: string | null; estimated_cost_cents: number | null };
 
 const props = defineProps<{
@@ -36,7 +36,7 @@ const props = defineProps<{
     engineeringBill: Attachment | null;
     allocations: Allocation[];
     catalog: CatalogItem[];
-    canSyncBudgets: boolean;
+    currentIndicators: Indicator[];
 }>();
 const page = usePage();
 const flashStatus = ref((page.props.flash as { status?: string } | undefined)?.status ?? '');
@@ -128,8 +128,32 @@ const engineeringForm = useForm({
 });
 const budgetForm = useForm({
     section: 'budget', budget_basis_note: props.application?.budget_basis_note ?? '',
-    allocations: props.allocations.map((a) => ({ budget_indicator_id: a.budget_indicator_id, amount: a.amount_cents / 100, code: a.code, name: a.name, director: a.director })),
+    allocations: props.allocations.map((a) => ({ budget_indicator_id: a.budget_indicator_id, amount: a.amount_cents / 100, code: a.code, name: a.name, director: a.director, version: a.version })),
 });
+const currentIndicators = ref(props.currentIndicators);
+const retainedVersions = ref<Record<number, string>>({});
+const savedAllocations = computed(() => new Map(props.allocations.map(row => [row.budget_indicator_id, row])));
+const changes = computed(() => {
+    const updates: Record<number, Indicator> = {};
+    for (const row of budgetForm.allocations) {
+        const latest = currentIndicators.value.find(item => item.id === row.budget_indicator_id);
+        if (!latest) continue;
+        if (latest.status !== '1' || (latest.version !== row.version && retainedVersions.value[latest.id] !== latest.version)) {
+            updates[latest.id] = latest;
+        }
+    }
+    return updates;
+});
+function useLatest(index: number) {
+    const row = budgetForm.allocations[index];
+    const latest = changes.value[row.budget_indicator_id];
+    if (latest?.status !== '1') return;
+    Object.assign(row, { code: latest.code, name: latest.name, director: latest.director, version: latest.version });
+    budgetForm.clearErrors(`allocations.${index}.budget_indicator_id` as keyof typeof budgetForm.errors);
+}
+function indicatorStatus(status: string | null) {
+    return status === '1' ? '已启用' : status === '0' ? '已停用' : '未标记';
+}
 const pickerIndex = ref<number | null>(null);
 const pickerQuery = ref('');
 const pickerDepartment = ref('');
@@ -143,17 +167,28 @@ const pickerTotal = ref(0);
 const pickerSourceTotal = ref(0);
 const pickerLoading = ref(false);
 const pickerError = ref('');
-async function searchIndicators(pageNumber = 1) {
+let searchRequest: AbortController | undefined;
+onBeforeUnmount(() => searchRequest?.abort());
+async function searchIndicators(pageNumber = 1): Promise<void> {
+    searchRequest?.abort();
+    const request = new AbortController();
+    searchRequest = request;
     pickerLoading.value = true;
     pickerError.value = '';
     const params = new URLSearchParams({ page: String(pageNumber) });
     if (pickerQuery.value.trim()) params.set('q', pickerQuery.value.trim());
     if (pickerDepartment.value) params.set('department', pickerDepartment.value);
     if (pickerStatus.value) params.set('status', pickerStatus.value);
+    for (const row of budgetForm.allocations) {
+        if (row.budget_indicator_id) params.append('selected[]', String(row.budget_indicator_id));
+    }
     try {
-        const response = await fetch(`/procurement/budgets?${params}`, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+        const response = await fetch(`/procurement/budgets?${params}`, { signal: request.signal, cache: 'no-store', credentials: 'same-origin', headers: { Accept: 'application/json' } });
         if (!response.ok) throw new Error('经费来源查询失败，请稍后重试。');
-        const result = await response.json() as { data: Indicator[]; current_page: number; last_page: number; total: number; source_total: number; departments: { code: string; name: string | null }[]; statuses: (string | null)[] };
+        const result = await response.json() as { data: Indicator[]; selected: Indicator[]; current_page: number; last_page: number; total: number; source_total: number; departments: { code: string; name: string | null }[]; statuses: (string | null)[] };
+        if (request.signal.aborted) return;
+        currentIndicators.value = result.selected;
+        if (result.current_page > result.last_page) return searchIndicators(result.last_page);
         pickerRows.value = result.data;
         pickerDepartments.value = result.departments;
         pickerStatuses.value = result.statuses;
@@ -161,29 +196,30 @@ async function searchIndicators(pageNumber = 1) {
         pickerLastPage.value = result.last_page;
         pickerTotal.value = result.total;
         pickerSourceTotal.value = result.source_total;
-    } catch (error) { pickerError.value = error instanceof Error ? error.message : '经费来源查询失败'; }
-    finally { pickerLoading.value = false; }
+    } catch {
+        if (!request.signal.aborted) pickerError.value = '经费来源查询失败，请稍后重试。';
+    } finally {
+        if (!request.signal.aborted) pickerLoading.value = false;
+    }
 }
 function openIndicatorPicker(index: number) {
     pickerIndex.value = index;
     void searchIndicators();
 }
-function syncBudgetIndicators() {
-    router.post('/procurement/budgets/sync', {}, {
-        preserveScroll: true,
-        onSuccess: () => {
-            if (pickerIndex.value !== null) void searchIndicators();
-        },
-    });
-}
 function selectIndicator(indicator: Indicator) {
     if (indicator.status !== '1' || pickerIndex.value === null) return;
     const allocation = budgetForm.allocations[pickerIndex.value];
     if (!allocation) return;
-    allocation.budget_indicator_id = indicator.id;
-    allocation.code = indicator.code;
-    allocation.name = indicator.name;
-    allocation.director = indicator.director;
+    if (allocation.budget_indicator_id !== indicator.id) {
+        const selected = savedAllocations.value.get(indicator.id) ?? indicator;
+        allocation.budget_indicator_id = indicator.id;
+        allocation.code = selected.code;
+        allocation.name = selected.name;
+        allocation.director = selected.director;
+        allocation.version = selected.version;
+    }
+    currentIndicators.value = [...currentIndicators.value.filter(item => item.id !== indicator.id), indicator];
+    delete retainedVersions.value[indicator.id];
     pickerIndex.value = null;
 }
 const noticeInput = ref<HTMLInputElement | null>(null);
@@ -311,6 +347,9 @@ function save(section: Tab | 'engineering') {
         preserveScroll: true,
         onSuccess: async () => {
             resolved = true;
+            if (section === 'budget') {
+                currentIndicators.value = props.currentIndicators;
+            }
             if (section === 'basic') submissionErrors.value = [];
             if (section === 'attachments') {
                 attachmentForm.meeting_notice = null;
@@ -356,6 +395,11 @@ function save(section: Tab | 'engineering') {
 function submit() {
     if (!props.application) return;
     submissionErrors.value = [];
+    if (budgetForm.allocations.some(row => row.version !== savedAllocations.value.get(row.budget_indicator_id)?.version)) {
+        submissionErrors.value = ['经费来源有未保存的变更，请先保存预算指标。'];
+        scrollToSection('budget');
+        return;
+    }
     if (usesGuide.value) {
         missingRequirements.value = requirementKeys.filter(key => !basic.tender_requirements[key].trim());
         const first = missingRequirements.value[0];
@@ -664,31 +708,52 @@ async function importItems(event: Event) {
         <section id="budget" class="panel">
             <h2 class="section-title">项目预算指标</h2>
             <p class="mb-4 text-sm">采购清单合计：¥{{ money(total) }}　预算指标使用金额合计：¥{{ money(allocated) }}</p>
-            <button v-if="canSyncBudgets" type="button" class="action mb-4" @click="syncBudgetIndicators">手动同步预算指标</button>
-            <button type="button" class="action mb-4 ml-3" @click="budgetForm.allocations.push({ budget_indicator_id: 0, amount: 0, code: null, name: '', director: null }); openIndicatorPicker(budgetForm.allocations.length - 1)">＋ 添加经费来源</button>
+            <button type="button" class="action mb-4" :disabled="budgetForm.allocations.length >= 100 || budgetForm.processing" @click="budgetForm.allocations.push({ budget_indicator_id: 0, amount: 0, code: null, name: '', director: null, version: '' }); openIndicatorPicker(budgetForm.allocations.length - 1)">＋ 添加经费来源</button>
             <p class="error">{{ budgetForm.errors.allocations }}</p>
             <div v-for="(allocation, index) in budgetForm.allocations" :key="index" class="mb-4 grid items-end gap-3 rounded-[var(--brand-radius-md)] border border-[var(--brand-border)] p-4 md:grid-cols-[1fr_11rem_auto]">
                 <div><span class="label">预算编码 / 预算项目名称 / 负责人</span><button type="button" class="field text-left" @click="openIndicatorPicker(index)">{{ allocation.budget_indicator_id ? `${allocation.code ?? '无代码'} · ${allocation.name} · ${allocation.director ?? '无负责人'}` : '搜索并选择经费来源' }}</button><small class="error">{{ budgetForm.errors[`allocations.${index}.budget_indicator_id` as keyof typeof budgetForm.errors] }}</small></div>
                 <label><span class="label">使用金额（元）</span><input v-model.number="allocation.amount" class="field" type="number" min="0.01" step="0.01" /></label>
-                <button type="button" class="text-[var(--brand-danger)]" @click="budgetForm.allocations.splice(index, 1)">删除</button>
+                <button type="button" class="text-[var(--brand-danger)]" :disabled="budgetForm.processing" @click="budgetForm.allocations.splice(index, 1); pickerIndex = null">删除</button>
+                <div v-if="changes[allocation.budget_indicator_id]" class="rounded-[var(--brand-radius-md)] bg-[var(--brand-soft)] p-4 text-sm md:col-span-3" role="status">
+                    <p v-if="changes[allocation.budget_indicator_id].status !== '1'" class="text-[var(--brand-warning)]">该经费来源已停用，请重新选择已启用的经费来源。</p>
+                    <template v-else>
+                        <p class="font-medium text-[var(--brand-warning)]">该经费来源已有更新</p>
+                        <p v-if="allocation.name !== changes[allocation.budget_indicator_id].name" class="mt-2 wrap-anywhere">项目名称由「{{ allocation.name }}」变为「{{ changes[allocation.budget_indicator_id].name }}」</p>
+                        <p v-if="allocation.director !== changes[allocation.budget_indicator_id].director" class="mt-2 flex flex-wrap gap-x-4">
+                            <span>原负责人：{{ allocation.director || '未记录' }}</span>
+                            <span>最新负责人：{{ changes[allocation.budget_indicator_id].director || '未记录' }}</span>
+                        </p>
+                        <p v-else-if="allocation.name === changes[allocation.budget_indicator_id].name" class="mt-2">经费负责人的工号已变更。</p>
+                        <div class="mt-4 flex flex-wrap items-center gap-4">
+                            <button type="button" class="action" :disabled="budgetForm.processing || pickerLoading" @click="useLatest(index)">使用最新信息</button>
+                            <button v-if="savedAllocations.get(allocation.budget_indicator_id)?.version === allocation.version" type="button" class="item-link" :disabled="budgetForm.processing || pickerLoading" @click="retainedVersions[allocation.budget_indicator_id] = changes[allocation.budget_indicator_id].version">保留原信息</button>
+                        </div>
+                    </template>
+                </div>
             </div>
             <div v-if="pickerIndex !== null" class="mb-5 rounded-[var(--brand-radius-md)] border border-[var(--brand-primary)] bg-[var(--brand-soft)] p-4">
-                <div class="mb-3 flex items-center justify-between"><h3 class="font-semibold">选择经费来源</h3><button type="button" class="text-sm text-[var(--brand-muted)]" @click="pickerIndex = null">关闭</button></div>
-                <form class="grid gap-2 md:grid-cols-[2fr_1fr_1fr_auto]" @submit.prevent="searchIndicators()">
-                    <input v-model="pickerQuery" class="field" placeholder="搜索经费名称或预算代码" aria-label="搜索经费名称或预算代码" />
+                <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+                    <h3 class="font-semibold">选择经费来源</h3>
+                    <div class="flex items-center gap-4">
+                        <button type="button" class="action" :disabled="pickerLoading" :aria-busy="pickerLoading" @click="searchIndicators(pickerPage)">{{ pickerLoading ? '刷新中…' : '刷新列表' }}</button>
+                        <button type="button" class="text-sm text-[var(--brand-muted)]" @click="pickerIndex = null">关闭</button>
+                    </div>
+                </div>
+                <form class="grid gap-2 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto]" @submit.prevent="searchIndicators()">
+                    <input v-model="pickerQuery" class="field" placeholder="搜索经费名称、预算代码或负责人" aria-label="搜索经费名称、预算代码或负责人" maxlength="100" />
                     <select v-model="pickerDepartment" class="field" aria-label="按部门筛选"><option value="">全部部门</option><option v-for="department in pickerDepartments" :key="department.code" :value="department.code">{{ department.name ?? department.code }}</option></select>
-                    <select v-model="pickerStatus" class="field" aria-label="按状态筛选"><option value="">全部状态</option><option v-for="status in pickerStatuses" :key="status ?? '__null'" :value="status ?? '__null'">{{ status === '1' ? '启用' : status === null ? '未标记' : `状态 ${status}` }}</option></select>
+                    <select v-model="pickerStatus" class="field" aria-label="按状态筛选"><option value="">全部状态</option><option v-for="status in pickerStatuses" :key="status ?? '__null'" :value="status ?? '__null'">{{ indicatorStatus(status) }}</option></select>
                     <button type="submit" class="action" :disabled="pickerLoading">查询</button>
                 </form>
                 <p v-if="pickerError" class="error mt-2">{{ pickerError }}</p>
                 <p class="my-3 text-xs text-[var(--brand-muted)]">共 {{ pickerTotal }} 条。未启用的经费来源仅供查看。</p>
                 <div class="max-h-72 space-y-2 overflow-y-auto">
-                    <button v-for="indicator in pickerRows" :key="indicator.id" type="button" class="w-full rounded-[var(--brand-radius-lg)] border border-[var(--brand-border)] bg-[var(--brand-card)] p-3 text-left text-sm disabled:opacity-50" :disabled="indicator.status !== '1' || budgetForm.allocations.some((allocation, index) => index !== pickerIndex && allocation.budget_indicator_id === indicator.id)" @click="selectIndicator(indicator)">
+                    <button v-for="indicator in pickerRows" :key="indicator.id" type="button" class="w-full rounded-[var(--brand-radius-lg)] border border-[var(--brand-border)] bg-[var(--brand-card)] p-3 text-left text-sm disabled:opacity-50" :disabled="pickerLoading || !!pickerError || budgetForm.processing || indicator.status !== '1' || budgetForm.allocations.some((allocation, index) => index !== pickerIndex && allocation.budget_indicator_id === indicator.id)" @click="selectIndicator(indicator)">
                         <span class="font-medium">{{ indicator.code ?? '无代码' }} · {{ indicator.name }}</span>
-                        <span class="ml-2 text-[var(--brand-muted)]">{{ indicator.director ?? '无负责人' }} · {{ indicator.department_name ?? indicator.department_code ?? '无部门' }} · {{ indicator.status === '1' ? '启用' : indicator.status === null ? '未标记' : `状态 ${indicator.status}` }}</span>
+                        <span class="ml-2 text-[var(--brand-muted)]">{{ indicator.director ?? '无负责人' }} · {{ indicator.department_name ?? indicator.department_code ?? '无部门' }} · {{ indicatorStatus(indicator.status) }}</span>
                     </button>
-                    <p v-if="!pickerLoading && pickerRows.length === 0 && pickerSourceTotal === 0" class="text-sm text-[var(--brand-warning)]">经费代码尚未同步，请联系采购管理员执行同步。</p>
-                    <p v-else-if="!pickerLoading && pickerRows.length === 0" class="text-sm text-[var(--brand-muted)]">没有匹配的经费来源，请调整关键词或筛选条件。</p>
+                    <p v-if="!pickerError && !pickerLoading && pickerRows.length === 0 && pickerSourceTotal === 0" class="text-sm text-[var(--brand-warning)]">经费代码尚未同步，请联系系统管理员在“系统管理 → 经费同步”中执行同步。</p>
+                    <p v-else-if="!pickerError && !pickerLoading && pickerRows.length === 0" class="text-sm text-[var(--brand-muted)]">没有匹配的经费来源，请调整关键词或筛选条件。</p>
                 </div>
                 <div class="mt-3 flex items-center justify-end gap-3 text-sm"><button type="button" :disabled="pickerPage <= 1 || pickerLoading" @click="searchIndicators(pickerPage - 1)">上一页</button><span>{{ pickerPage }} / {{ pickerLastPage }}</span><button type="button" :disabled="pickerPage >= pickerLastPage || pickerLoading" @click="searchIndicators(pickerPage + 1)">下一页</button></div>
             </div>

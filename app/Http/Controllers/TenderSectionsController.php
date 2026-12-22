@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ProcurementApplication;
 use App\Models\ProcurementAttachment;
 use App\Services\ApprovalWorkflow;
+use App\Services\BudgetIndicators;
 use App\Services\ProcurementApplicantDepartments;
 use App\Services\ProcurementThreshold;
 use App\Services\SelfPurchaseDepartments;
@@ -12,7 +13,6 @@ use App\Services\TenderNumber;
 use App\Services\TenderRequirements;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
@@ -256,18 +256,6 @@ class TenderSectionsController extends Controller
         return back();
     }
 
-    public function syncBudgets(Request $request): RedirectResponse
-    {
-        abort_unless($request->user()->hasAnyRole(['procurement_manager', 'system_admin']), 403);
-        $exitCode = Artisan::call('procurement:sync-budgets');
-
-        if ($exitCode !== 0) {
-            return back()->withErrors(['budget_sync' => '经费代码同步失败，本地数据未更改。请检查应用日志。']);
-        }
-
-        return back()->with('status', Artisan::output());
-    }
-
     private function authorizeDraft(Request $request, ProcurementApplication $application, bool $self = false): void
     {
         abort_unless($application->applicant_id === $request->user()->id, 403);
@@ -296,7 +284,7 @@ class TenderSectionsController extends Controller
                 'estimated_cost' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
                 'bill_file' => ['nullable', 'file', 'mimes:pdf,doc,docx,xls,xlsx,png,jpg,jpeg', 'max:20480'],
             ]),
-            'budget' => $this->budgetData($request, $application),
+            'budget' => $this->budgetData($request),
             'attachments' => $request->validate([
                 'meeting_notice' => $self ? ['prohibited'] : ['nullable', ...ProcurementAttachment::DOCUMENT_RULES],
                 'single_source_basis' => ['prohibited'],
@@ -323,27 +311,15 @@ class TenderSectionsController extends Controller
         };
     }
 
-    private function budgetData(Request $request, ?ProcurementApplication $application): array
+    private function budgetData(Request $request): array
     {
-        $data = $request->validate([
+        return $request->validate([
             'allocations' => ['present', 'array', 'max:100'],
             'allocations.*.budget_indicator_id' => ['required', 'integer', 'distinct', 'exists:budget_indicators,id'],
             'allocations.*.amount' => ['required', 'numeric', 'gt:0', 'decimal:0,2'],
+            'allocations.*.version' => ['sometimes', 'string', 'size:64'],
             'budget_basis_note' => ['nullable', 'string'],
         ]);
-        foreach ($data['allocations'] as $index => $allocation) {
-            $indicator = DB::table('budget_indicators')->find($allocation['budget_indicator_id']);
-            $alreadySelected = $application !== null && DB::table('procurement_budget_allocations')
-                ->where('application_id', $application->id)
-                ->where('budget_indicator_id', $indicator->id)->exists();
-            if (($indicator->source !== 'school_source' || $indicator->status !== '1') && ! $alreadySelected) {
-                throw ValidationException::withMessages([
-                    "allocations.{$index}.budget_indicator_id" => '该经费来源不可新增选择，请选择启用的最新经费代码。',
-                ]);
-            }
-        }
-
-        return $data;
     }
 
     private function basicData(Request $request, bool $self, ?int $departmentId): array
@@ -451,16 +427,32 @@ class TenderSectionsController extends Controller
         } elseif ($section === 'budget') {
             $previous = DB::table('procurement_budget_allocations')->where('application_id', $application->id)
                 ->get()->keyBy('budget_indicator_id');
+            $indicators = DB::table('budget_indicators')->whereIn('id', array_column($data['allocations'], 'budget_indicator_id'))
+                ->orderBy('id')->sharedLock()->get()->keyBy('id');
             DB::table('procurement_budget_allocations')->where('application_id', $application->id)->delete();
-            foreach ($data['allocations'] as $allocation) {
-                $indicator = DB::table('budget_indicators')->find($allocation['budget_indicator_id']);
-                $snapshot = $previous->get($indicator->id);
+            foreach ($data['allocations'] as $index => $allocation) {
+                $id = $allocation['budget_indicator_id'];
+                $indicator = $indicators->get($id);
+                $snapshot = $previous->get($id);
+                $version = $allocation['version'] ?? null;
+                // Older clients omit the version and retain the saved snapshot.
+                if (! $snapshot || ($version !== null && $version !== BudgetIndicators::version($snapshot))) {
+                    if ($indicator?->source !== 'school_source' || $indicator->status !== '1') {
+                        throw ValidationException::withMessages([
+                            "allocations.{$index}.budget_indicator_id" => '该经费来源不可用，请重新选择已启用的经费来源。',
+                        ]);
+                    }
+                    if ($version !== null && $version !== BudgetIndicators::version($indicator)) {
+                        throw ValidationException::withMessages([
+                            "allocations.{$index}.budget_indicator_id" => '经费信息已变化，请刷新列表并重新确认。',
+                        ]);
+                    }
+                    $snapshot = $indicator;
+                }
                 DB::table('procurement_budget_allocations')->insert([
-                    'application_id' => $application->id, 'budget_indicator_id' => $indicator->id,
-                    'code' => $snapshot?->code ?? $indicator->code,
-                    'name' => $snapshot?->name ?? $indicator->name,
-                    'director' => $snapshot?->director ?? $indicator->director,
-                    'charge_sno' => $snapshot?->charge_sno ?? $indicator->charge_sno,
+                    'application_id' => $application->id, 'budget_indicator_id' => $id,
+                    'code' => $snapshot->code, 'name' => $snapshot->name,
+                    'director' => $snapshot->director, 'charge_sno' => $snapshot->charge_sno,
                     'amount_cents' => (int) round($allocation['amount'] * 100),
                     'created_at' => now(), 'updated_at' => now(),
                 ]);

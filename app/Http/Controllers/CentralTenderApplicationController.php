@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ProcurementApplication;
 use App\Models\ProcurementAttachment;
 use App\Services\ApprovalWorkflow;
+use App\Services\BudgetIndicators;
 use App\Services\ProcurementApplicantDepartments;
 use App\Services\ProcurementThreshold;
 use App\Services\SelfPurchaseDepartments;
@@ -106,6 +107,8 @@ class CentralTenderApplicationController extends Controller
     {
         $departmentId = $application?->department_id ?? $request->user()->department_id;
         $applicantDepartments = $application === null ? app(ProcurementApplicantDepartments::class)->options($request->user()) : collect();
+        $allocations = $application === null ? collect() : DB::table('procurement_budget_allocations')
+            ->where('application_id', $application->id)->orderBy('id')->get()->map(BudgetIndicators::forDisplay(...));
 
         return Inertia::render('procurement/TenderForm', [
             'application' => $application,
@@ -133,9 +136,9 @@ class CentralTenderApplicationController extends Controller
             'engineeringBill' => $application === null ? null : ProcurementAttachment::query()
                 ->where('application_id', $application->id)->where('kind', 'engineering_bill')
                 ->first(['id', 'original_name', 'size', 'mime_type']),
-            'allocations' => $application === null ? [] : DB::table('procurement_budget_allocations')->where('application_id', $application->id)->get(),
+            'allocations' => $allocations,
+            'currentIndicators' => BudgetIndicators::selected($allocations->pluck('budget_indicator_id')->all()),
             'catalog' => DB::table('personal_catalog_items')->where('user_id', $request->user()->id)->orderBy('name')->get(),
-            'canSyncBudgets' => $request->user()->hasAnyRole(['procurement_manager', 'system_admin']),
         ]);
     }
 

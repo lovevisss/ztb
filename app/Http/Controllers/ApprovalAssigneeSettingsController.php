@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\BudgetIndicators;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -63,13 +64,7 @@ class ApprovalAssigneeSettingsController extends Controller
             'departments' => DB::table('departments')->orderBy('name')->get(['id', 'name']),
             'departmentApprovers' => DB::table('procurement_department_approvers')->get(['department_id', 'supervising_leader_id']),
             'representativeNotice' => $representativeNotice,
-            'budgetIndicatorSummary' => [
-                'total' => DB::table('budget_indicators')->where('source', 'school_source')->count(),
-                'unresolved' => DB::table('budget_indicators')->where('source', 'school_source')
-                    ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('users')
-                        ->whereColumn('users.school_account', 'budget_indicators.charge_sno')
-                        ->where('users.is_active', true))->count(),
-            ],
+            'budgetIndicatorSummary' => BudgetIndicators::summary(),
         ]);
     }
 

@@ -83,6 +83,7 @@ const groups = computed(() => {
                           entry('部门负责人', '/admin/department-heads'),
                           entry('其他审批人', '/admin/approval-assignees'),
                           entry('组织同步', '/admin/organization'),
+                          entry('经费同步', '/admin/budget-indicators'),
                           entry('操作记录', '/admin/operation-records'),
                       ]
                     : [],

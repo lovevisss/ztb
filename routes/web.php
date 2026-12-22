@@ -52,6 +52,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('admin/approval-assignees', [ApprovalAssigneeSettingsController::class, 'index'])->name('approval-assignees.index');
     Route::put('admin/approval-assignees/{role}', [ApprovalAssigneeSettingsController::class, 'update'])->name('approval-assignees.update');
     Route::get('admin/organization', [SchoolOrganizationController::class, 'index'])->name('organization.index');
+    Route::get('admin/budget-indicators', [BudgetIndicatorController::class, 'manage'])->name('admin.budget-indicators.index');
+    Route::post('admin/budget-indicators/sync', [BudgetIndicatorController::class, 'sync'])->name('admin.budget-indicators.sync');
     Route::post('admin/organization/sync', [SchoolOrganizationController::class, 'sync'])->name('organization.sync');
     Route::post('admin/organization/sync-departments', [SchoolOrganizationController::class, 'syncDepartments'])->name('organization.sync-departments');
     Route::put('admin/organization/positions/{code}/roles', [SchoolOrganizationController::class, 'updatePositionRoles'])->name('organization.position-roles.update');
@@ -75,7 +77,6 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('procurement/catalog', [TenderSectionsController::class, 'catalogStore'])->name('procurement.catalog.store');
     Route::put('procurement/catalog/{item}', [TenderSectionsController::class, 'catalogUpdate'])->name('procurement.catalog.update');
     Route::delete('procurement/catalog/{item}', [TenderSectionsController::class, 'catalogDelete'])->name('procurement.catalog.delete');
-    Route::post('procurement/budgets/sync', [TenderSectionsController::class, 'syncBudgets'])->name('procurement.budgets.sync');
     Route::get('procurement/budgets', [BudgetIndicatorController::class, 'index'])->name('procurement.budgets.index');
     Route::post('procurement/tenders', [CentralTenderApplicationController::class, 'store'])->name('procurement.tenders.store');
     Route::get('procurement/tenders/{application}/edit', [CentralTenderApplicationController::class, 'edit'])->name('procurement.tenders.edit');

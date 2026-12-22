@@ -102,6 +102,42 @@ class SelfPurchaseSectionsTest extends TestCase
         $this->assertDatabaseHas('procurement_applications', ['id' => $id, 'purchase_type' => 'self_purchase', 'classification_threshold_cents' => 10_000_000]);
     }
 
+    public function test_confirmed_budget_update_preserves_amount_and_routes_to_the_new_director(): void
+    {
+        $people = $this->setupPeople();
+        $id = $this->draft($people, 10000);
+        $newDirector = User::factory()->create(['school_account' => 'NEW-001']);
+        $indicator = DB::table('budget_indicators')->where('id', $people['indicator']);
+        $indicator->update(['name' => '新名称', 'director' => '新负责人', 'charge_sno' => 'NEW-001']);
+        $page = $this->get(route('procurement.applications.edit', $id))->assertInertia(fn ($page) => $page
+            ->missing('canSyncBudgets')->where('allocations.0.name', '测试经费')
+            ->where('currentIndicators.0.name', '新名称'))->viewData('page')['props'];
+        $payload = ['section' => 'budget', 'allocations' => [[
+            'budget_indicator_id' => $people['indicator'], 'amount' => 10000,
+            'version' => $page['allocations'][0]->version,
+        ]]];
+        $url = route('procurement.applications.sections.update', $id);
+        $this->post($url, $payload)->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('procurement_budget_allocations', [
+            'application_id' => $id, 'name' => '测试经费', 'director' => null, 'charge_sno' => 'SELF-HEAD',
+        ]);
+
+        $payload['allocations'][0]['version'] = $page['currentIndicators'][0]->version;
+        $indicator->update(['charge_sno' => 'OTHER']);
+        $this->post($url, $payload)->assertSessionHasErrors('allocations.0.budget_indicator_id');
+        $this->assertDatabaseHas('procurement_budget_allocations', ['application_id' => $id, 'charge_sno' => 'SELF-HEAD']);
+        $indicator->update(['charge_sno' => 'NEW-001']);
+        $this->post($url, $payload)->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('procurement_budget_allocations', [
+            'application_id' => $id, 'name' => '新名称', 'director' => '新负责人',
+            'charge_sno' => 'NEW-001', 'amount_cents' => 1_000_000,
+        ]);
+        $this->post(route('procurement.applications.sections.submit', $id))->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('approval_steps', [
+            'application_id' => $id, 'role_code' => 'budget_director', 'assignee_id' => $newDirector->id,
+        ]);
+    }
+
     public function test_small_amount_and_method_boundaries_are_enforced(): void
     {
         $people = $this->setupPeople();

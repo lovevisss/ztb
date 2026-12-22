@@ -22,7 +22,7 @@ class RecordOperation
         'procurement.catalog.store' => ['procurement', 'catalog_created', '新增个人采购清单'],
         'procurement.catalog.update' => ['procurement', 'catalog_updated', '修改个人采购清单'],
         'procurement.catalog.delete' => ['procurement', 'catalog_deleted', '删除个人采购清单'],
-        'procurement.budgets.sync' => ['procurement', 'budget_synced', '同步预算指标'],
+        'admin.budget-indicators.sync' => ['procurement', 'budget_synced', '同步预算指标'],
         'procurement.archives.store' => ['procurement', 'archived', '归档采购项目'],
         'procurement.history.copy' => ['procurement', 'application_copied', '复制采购申请'],
         'procurement.executions.save' => ['execution', 'execution_saved', '保存采购执行信息'],
